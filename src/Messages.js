@@ -129,6 +129,119 @@ const Messages = (() => {
     };
   }
 
+  /** EmailBatchCard (silent): new rows from one email run + [Ubah #n] per row (opens rowMenu). */
+  function emailBatchCard(rows, opts, note) {
+    const lines = rows.map((r) => {
+      // source 'text' here = show note before merchant, no source label (the header already says email)
+      const l = line(Object.assign({}, r, { source: 'text', verified: false }), Object.assign({}, opts, { showTime: true }));
+      const extra = r.type === 'transfer' && r.to_account !== 'Cash' ? ' · transfer ke rekening sendiri' : '';
+      return isVoid_(r) ? `<s>${l}</s> · Dibatalkan` : l + extra;
+    });
+    let text = `${rows.length} transaksi baru dari email:\n${lines.join('\n')}`;
+    if (note) text += `\n${note}`;
+    const btns = rows.map((r, i) => (isVoid_(r)
+      ? { text: `Balikin #${i + 1}`, callback_data: `ur|${r.id}` }
+      : { text: `Ubah #${i + 1}`, callback_data: `m|${r.id}` }));
+    const kb = [];
+    for (let i = 0; i < btns.length; i += 4) kb.push(btns.slice(i, i + 4));
+    return { text, keyboard: kb };
+  }
+  /** Row menu from [Ubah #n]: Kategori / Akun / Undo / Kembali. */
+  function rowMenu(row, opts) {
+    const first = [];
+    if (row.type !== 'transfer') first.push({ text: 'Ganti kategori', callback_data: `c|${row.id}` });
+    first.push({ text: 'Ganti akun', callback_data: `a|${row.id}` }, { text: 'Undo', callback_data: `u|${row.id}` });
+    return { text: `Ubah:\n${line(row, Object.assign({}, opts, { showTime: true }))}`, keyboard: [first, [{ text: '← Kembali', callback_data: `x|${row.id}` }]] };
+  }
+  /** self_transfer_target / self_transfer_source QuestionCard. options = account names; last button = not mine. */
+  function selfTransfer(pendingId, row, options, side) {
+    const F = fmt_();
+    const text = side === 'from'
+      ? `${F.rupiah(row.amount)} masuk ke ${F.esc(row.to_account)} dari rekening atas nama kamu. Dari rekening yang mana?`
+      : `${F.rupiah(row.amount)} dari ${F.esc(row.account)} ke rekening atas nama kamu. Masuk ke rekening yang mana?`;
+    const btns = options.map((a, i) => ({ text: a, callback_data: `p|${pendingId}|${i}` }));
+    btns.push({ text: 'Bukan punyaku', callback_data: `p|${pendingId}|${options.length}` });
+    const kb = [];
+    for (let i = 0; i < btns.length; i += 3) kb.push(btns.slice(i, i + 3));
+    return { text, keyboard: kb };
+  }
+
+  /** VoiceEntry */
+  const voiceHeading = (transcript) => ({ text: `🎙 "${fmt_().esc(String(transcript).slice(0, 300))}"` });
+  const voiceTooLong = () => ({ text: 'Voice note maksimal 2 menit ya. Pecah jadi beberapa.' });
+  const voiceEmpty = () => ({ text: 'Suaranya nggak kebaca, coba ulang atau ketik aja.' });
+
+  /** PhotoEntry / Mutasi / SplitRefund */
+  const photoSeen = () => ({ text: 'Foto ini sudah pernah aku catat.' });
+  const notTransaction = () => ({ text: "Ini bukan struk atau mutasi kayaknya. Kalau iya, kirim ulang dengan caption, misal 'struk cash'." });
+  const notRupiah = () => ({ text: 'Nominal di foto ini bukan Rupiah, jadi belum aku catat. Ketik nominal Rupiah-nya, misal: makan 85rb.' });
+  /** "Struk Warung Contoh, 3 item, total Rp87.500." */
+  function receiptHeading(merchant, items, total) {
+    const parts = [`Struk${merchant ? ' ' + fmt_().esc(merchant) : ''}`];
+    if (items > 0) parts.push(`${items} item`);
+    if (total > 0) parts.push(`total ${fmt_().rupiah(total)}`);
+    return { text: parts.join(', ') + '.' };
+  }
+  function ewalletReceipt(pendingId, wallet) {
+    return {
+      text: `Struk ini dibayar pakai ${fmt_().esc(wallet)} ya? Top up ${fmt_().esc(wallet)} sudah dihitung pengeluaran, jadi struk ini nggak aku catat lagi biar nggak dobel.`,
+      keyboard: [[{ text: 'Oke, jangan dicatat', callback_data: `p|${pendingId}|0` }, { text: 'Bukan, catat', callback_data: `p|${pendingId}|1` }]],
+    };
+  }
+  /** payment_method: options = account names (+ 'GoPay/ShopeePay'). */
+  function paymentMethod(pendingId, amount, options) {
+    const btns = options.map((o, i) => ({ text: o, callback_data: `p|${pendingId}|${i}` }));
+    const kb = [];
+    for (let i = 0; i < btns.length; i += 3) kb.push(btns.slice(i, i + 3));
+    return { text: `Struk ${fmt_().rupiah(amount)} ini bayarnya pakai apa?`, keyboard: kb };
+  }
+  const ewalletSkipped = () => ({ text: 'Oke, struk ini nggak aku catat (sudah terhitung dari top up).' });
+  function mutasiAccount(pendingId, options) {
+    return { text: 'Ini mutasi rekening mana?', keyboard: [options.map((o, i) => ({ text: o, callback_data: `p|${pendingId}|${i}` }))] };
+  }
+  const mutasiAccountPicked = (account) => ({ text: `Oke, mutasi ${fmt_().esc(account)}.` });
+  /**
+   * Mutasi summary. info = {account, from, to, total, verified, fresh, ask, skipped, unreadable}
+   * "Mutasi BCA 4–10 Des: 18 baris.\n14 sudah tercatat (✓ verified), 3 baru, 1 perlu kamu cek."
+   */
+  function mutasiSummary(info, rows, opts) {
+    const F = fmt_();
+    let range = '';
+    if (info.from) {
+      const b = F.dayMonth(info.to, opts.today);
+      const sameMonth = info.from.slice(0, 7) === info.to.slice(0, 7);
+      range = ' ' + (info.from === info.to ? b : sameMonth ? `${Number(info.from.slice(8, 10))}–${b}` : `${F.dayMonth(info.from, opts.today)}–${b}`);
+    }
+    const counts = [`${info.verified} sudah tercatat (✓ verified)`, `${info.fresh} baru`];
+    if (info.ask) counts.push(`${info.ask} perlu kamu cek`);
+    if (info.skipped) counts.push(`${info.skipped} dilewati (masih pending)`);
+    if (info.unreadable) counts.push(`${info.unreadable} nggak kebaca`);
+    const lines = rows.map((r) => line(Object.assign({}, r, { source: 'text' }), opts));
+    return { text: [`Mutasi ${F.esc(info.account)}${range}: ${info.total} baris.`, counts.join(', ') + '.'].concat(lines).join('\n') };
+  }
+  /** income_type (SplitRefund). */
+  const INCOME_TYPES = ['Ganti patungan', 'Freelance', 'Jual barang', 'Lainnya'];
+  function incomeType(pendingId, row) {
+    const who = row.merchant ? ` dari ${fmt_().esc(row.merchant)}` : '';
+    return {
+      text: `${fmt_().rupiah(row.amount)} masuk${who}. Ini apa?`,
+      keyboard: [INCOME_TYPES.slice(0, 2).map((t, i) => ({ text: t, callback_data: `p|${pendingId}|${i}` })),
+        INCOME_TYPES.slice(2).map((t, i) => ({ text: t, callback_data: `p|${pendingId}|${i + 2}` }))],
+    };
+  }
+  /** "Oke, dicatat sebagai ganti patungan: + Rp50.000 · BCA · Split refund" */
+  function incomeTypeDone(row, option, opts) {
+    const F = fmt_();
+    return { text: `Oke, dicatat sebagai ${INCOME_TYPES[option].toLowerCase()}: + ${F.rupiah(row.amount)} · ${F.esc(row.account)} · ${F.esc(opts.categoryName(row.category_id))}` };
+  }
+  function unreadableRow(pendingId, raw) {
+    return {
+      text: `1 baris mutasi nggak kebaca: '${fmt_().esc(String(raw || '').slice(0, 60))}'. Ketik nominal dan keterangannya, atau lewati.`,
+      keyboard: [[{ text: 'Lewati', callback_data: `p|${pendingId}|0` }]],
+    };
+  }
+  const skippedRow = () => ({ text: 'Oke, dilewati.' });
+
   const help = () => ({
     text: 'Ketik aja seperti chat:\n• kopi 18rb\n• parkir 5rb, makan siang 30rb bni\n• kemarin bensin 50rb cash\n' +
       'Kirim foto struk atau screenshot mutasi, atau voice note.\nTransaksi myBCA masuk sendiri dari email.',
@@ -152,11 +265,10 @@ const Messages = (() => {
   const alreadyProcessed = () => 'Sudah diproses';
   const notYet = () => 'Fitur ini belum aktif (versi Dev).';
   const cancelled = () => ({ text: 'Oke, nggak jadi dicatat.' });
-  const mediaNotYet = () => ({ text: 'Foto dan voice note belum bisa aku baca di versi ini. Ketik aja dulu, misal: kopi 18rb.' });
-  /** Setup checklist for /start (DESIGN_SPEC §3). s = {email, owner, jago} booleans. */
+    /** Setup checklist for /start (DESIGN_SPEC §3). s = {email, owner, jago} booleans. */
   function setupChecks(s) {
     return [
-      { label: 'email BCA', ok: s.email, fix: 'belum ada email BCA yang terbaca (aktif setelah EmailIngest jalan).' },
+      { label: 'email BCA', ok: s.email, fix: 'belum ada email transaksi BCA yang masuk. Pastikan notifikasi email myBCA dikirim ke Gmail ini.' },
       { label: 'nama pemilik', ok: s.owner, fix: 'isi owner_name_patterns di tab State, misal ["BUDI CONTOH","BUDI C.*"].' },
       { label: 'akun Jago', ok: s.jago, fix: 'tambah baris Jago di tab Accounts (opening_balance dan opening_date dari aplikasi Jago).' },
     ];
@@ -164,8 +276,11 @@ const Messages = (() => {
 
   return {
     line, confirmCard, mergedCard, amountSuspicious, possibleDuplicate, help, start, noAmount, llmFailed, quotaReached,
-    editIgnored, sheetBusy, tooManyItems, dateUnclear, unknownCommand, buttonExpired, alreadyProcessed, notYet, cancelled, mediaNotYet, setupChecks,
+    editIgnored, sheetBusy, tooManyItems, dateUnclear, unknownCommand, buttonExpired, alreadyProcessed, notYet, cancelled, setupChecks,
     categoryGroups, categoryList, accountList, ruleLearned, lastList, nothingToUndo,
+    emailBatchCard, rowMenu, selfTransfer, voiceHeading, voiceTooLong, voiceEmpty,
+    photoSeen, notTransaction, notRupiah, receiptHeading, ewalletReceipt, paymentMethod, ewalletSkipped, mutasiAccount, mutasiAccountPicked,
+    mutasiSummary, incomeType, incomeTypeDone, unreadableRow, skippedRow, INCOME_TYPES,
   };
 })();
 

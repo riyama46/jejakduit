@@ -20,6 +20,8 @@ function setup() {
   if (!Props.get('ALLOWED_CHAT_ID')) Props.set('ALLOWED_CHAT_ID', detectChatId_());
   setupSheet_();
   setupWebhook_();
+  Gmail.ensureLabels();
+  installTriggers();
   Telegram.send(Number(Props.get('ALLOWED_CHAT_ID')), Messages.help());
   console.log('setup selesai. Cek Telegram: bot sudah kirim pesan bantuan.');
 }
@@ -100,4 +102,14 @@ function setupWebhook_() {
   const info = Telegram.api('getWebhookInfo', {});
   console.log('getWebhookInfo', JSON.stringify(Object.assign({}, info, { url: '[hidden]' })));
   if (info.last_error_message) console.warn('Webhook error dari Telegram: ' + info.last_error_message);
+}
+
+/** Time-driven jobs (TECH_SPEC §5 Triggers). Idempotent: replaces this project's own triggers. */
+const JOB_TRIGGERS = ['pollBankEmails'];
+function installTriggers() {
+  ScriptApp.getProjectTriggers().forEach((t) => {
+    if (JOB_TRIGGERS.indexOf(t.getHandlerFunction()) >= 0) ScriptApp.deleteTrigger(t);
+  });
+  ScriptApp.newTrigger('pollBankEmails').timeBased().everyMinutes(15).create();
+  console.log('Trigger aktif: pollBankEmails tiap 15 menit.');
 }
