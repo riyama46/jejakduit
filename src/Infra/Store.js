@@ -60,6 +60,7 @@ const Store = (() => {
       return id;
     });
   }
+  function pendingByKind(kind) { return Sheets.readAll('Pending').filter((r) => r.kind === kind); }
   function getPending(id) { return Sheets.readAll('Pending').find((r) => r.id === id) || null; }
   function setPendingMessage(id, mid) { Lock.withLock(() => Sheets.updateBy('Pending', 'id', id, { tg_message_id: mid })); }
   function resolvePending(id, answer) {
@@ -99,6 +100,6 @@ const Store = (() => {
   return {
     upsertRule, markVoided, canRestore, rememberCard, cardIds,
     context, setState, bumpCounter, transactionsSince, getTransaction, appendTransactions, updateTransaction,
-    addPending, getPending, setPendingMessage, resolvePending, logError, inboxSeen, inboxStart, inboxFinish,
+    addPending, getPending, pendingByKind, setPendingMessage, resolvePending, logError, inboxSeen, inboxStart, inboxFinish,
   };
 })();

@@ -11,3 +11,8 @@ Versioning: MAJOR = direction, positioning, information architecture or breaking
 - Tombol Kategori (CategoryPicker + Rules belajar dari koreksi), Akun (AccountPicker), Undo/Balikin, perintah /undo dan /last.
 - Deploy tanpa clasp: dist/JejakDuit.gs (npm run bundle); setup() membuat WEBHOOK_KEY dan mendeteksi ALLOWED_CHAT_ID otomatis.
 - docs/DEPLOY_DEV.md (5 langkah).
+- EmailIngest: email BCA (QRIS, Virtual Account, transfer) dan BNI wondr masuk otomatis tiap 15 menit (trigger `pollBankEmails`), tanpa AI; biaya admin jadi baris `bank-fee`; Dedup by ref_no; EmailBatchCard senyap dengan tombol [Ubah #n]; format tak dikenal -> label unparsed + ErrorLog.
+- SelfTransfer: transfer ke rekening atas nama Pal (owner_name_patterns) jadi `transfer`; bank tujuan tidak jelas -> QuestionCard.
+- VoiceEntry: voice note -> transkrip OpenAI (stt_model) -> alur teks, transkrip tampil di kartu, maks 2 menit.
+- PhotoEntry: struk (total, item, e-wallet ditahan, metode bayar ditanya), bukti transfer/aplikasi bank, foto sama tidak dicatat dua kali.
+- Mutasi: screenshot mutasi -> verified/baru/perlu dicek, PEND dilewati, baris tak terbaca ditanya, tarik tunai, gaji, tarik saldo e-wallet, SplitRefund (income_type) dengan Rule setelah 2x jawaban sama.

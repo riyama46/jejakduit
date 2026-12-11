@@ -997,6 +997,286 @@ const Ledger = (() => {
   return { parseJson, opts, settle, ask };
 })();
 
+// ===== src/Flows/Mutasi.js =====
+/**
+ * Flow Mutasi (APP_FLOW) + SplitRefund answers. Also used by PhotoEntry for bank-app receipts and
+ * transfer proofs (mode 'photo'): each line goes through Classify + Dedup, then write or ask.
+ * doc = OpenAI.parseImage result; base = {batch_id, tg_file_id, inbox_update_id, raw_input}.
+ */
+const Mutasi = (() => {
+  const MSG = () => (typeof Messages !== 'undefined' ? Messages : require('../Messages.js').Messages);
+  const LG = () => (typeof Ledger !== 'undefined' ? Ledger : require('./Ledger.js').Ledger);
+  const CLS = () => (typeof Classify !== 'undefined' ? Classify : require('../Core/Classify.js').Classify);
+  const ST = () => (typeof SelfTransfer !== 'undefined' ? SelfTransfer : require('./SelfTransfer.js').SelfTransfer);
+  const MER = () => (typeof Merchant !== 'undefined' ? Merchant : require('../Core/Merchant.js').Merchant);
+  const D = () => (typeof DateWib !== 'undefined' ? DateWib : require('../Core/DateWib.js').DateWib);
+  const BANKS = ['BCA', 'BNI', 'Jago'];
+  const INCOME_CATS = ['income-split-refund', 'income-freelance', 'income-sales', 'income-others'];
+  const MAX_UNREADABLE_CARDS = 3;
+
+  /** Day/month(/year) of a line -> 'YYYY-MM-DD' or null when unclear. Year only when printed. */
+  function dateOf(t, yearVisible, msgDate) {
+    if (!t.day || !t.month) return D().ymd(msgDate);
+    const r = D().resolve({ day: t.day, month: t.month, year: yearVisible && t.year ? t.year : undefined }, msgDate);
+    return r.ask ? null : r.date;
+  }
+
+  /** Entry from PhotoEntry for doc_kind=mutasi. */
+  function handle(doc, msg, deps, base) {
+    const account = doc.bank || CLS().bankAccount(msg.caption);
+    if (!account) {
+      const options = BANKS.filter((b) => deps.store.context().accounts.indexOf(b) >= 0);
+      LG().ask('mutasi_account', { doc, base, chat_id: msg.chat_id, date: msg.date, options }, msg.chat_id, deps,
+        (pid) => MSG().mutasiAccount(pid, options));
+      return { status: 'done' };
+    }
+    processDoc(doc, account, msg, deps, base, 'mutasi');
+    return { status: 'done' };
+  }
+
+  /**
+   * Classify + Dedup + write every line. mode 'mutasi' (summary card, verify, skip PEND) or
+   * 'photo' (bank-app receipt / transfer proof: ConfirmCard like TextEntry).
+   */
+  function processDoc(doc, account, msg, deps, base, mode) {
+    const ctx = deps.store.context();
+    const msgDate = D().fromUnix(msg.date);
+    const nowIso = D().iso(deps.now());
+    const o = LG().opts(ctx, D().ymd(deps.now()));
+    const cctx = {
+      categories: ctx.categories, rules: ctx.rules, locationWords: LG().parseJson(ctx.state.location_words, []),
+      ownerPatterns: CLS().ownerPatterns(ctx.state.owner_name_patterns), account, batchId: base.batch_id, nowIso, fileId: base.tg_file_id,
+    };
+    const info = { account, total: 0, verified: 0, fresh: 0, ask: 0, skipped: 0, unreadable: 0, from: '', to: '' };
+    const toWrite = []; const merged = []; const questions = []; const unreadable = [];
+
+    (doc.transactions || []).forEach((t) => {
+      info.total++;
+      if (mode === 'mutasi' && t.pending) { info.skipped++; return; }
+      const date = dateOf(t, doc.year_visible, msgDate);
+      if (!t.readable || !Number.isInteger(t.amount) || t.amount <= 0 || !date) { info.unreadable++; unreadable.push(t.raw || t.description); return; }
+      if (!info.from || date < info.from) info.from = date;
+      if (!info.to || date > info.to) info.to = date;
+      const line = { direction: t.direction, amount: t.amount, txn_date: date, txn_time: t.time || '', description: t.description, counterparty: t.counterparty, ref_no: t.ref_no || '' };
+      const c = CLS().fromMutasiLine(line, cctx);
+      const row = Object.assign(c.row, { inbox_update_id: base.inbox_update_id, raw_input: base.raw_input || c.row.raw_input });
+      if (mode === 'photo') Object.assign(row, { source: 'photo', confidence: 0.85 });
+      const probe = { account, type: t.direction === 'in' ? 'income' : 'expense', direction: t.direction, to_account: '' };
+      const s = LG().settle(row, deps, probe);
+      if (s.kind === 'merge') { info.verified++; merged.push(s.row); return; }
+      if (s.kind === 'ambiguous') { info.ask++; questions.push({ kind: 'possible_duplicate', row, matches: s.matches }); return; }
+      if (c.ask === 'self_transfer_target' || c.ask === 'self_transfer_source') { info.ask++; questions.push({ kind: c.ask, row }); return; }
+      toWrite.push({ row, ask: c.ask });
+    });
+
+    const written = toWrite.length ? deps.store.appendTransactions(toWrite.map((x) => x.row)) : [];
+    info.fresh = written.length;
+    written.forEach((w, i) => { if (toWrite[i].ask === 'income_type') { info.ask++; questions.push({ kind: 'income_type', row: w }); } });
+
+    if (mode === 'mutasi') {
+      if (info.to) deps.store.setState('last_verified_' + account, info.to);
+      deps.tg.send(msg.chat_id, MSG().mutasiSummary(info, written, o));
+    } else {
+      if (written.length) deps.tg.send(msg.chat_id, MSG().confirmCard(written, o));
+      merged.forEach((r) => deps.tg.send(msg.chat_id, MSG().mergedCard(r, o)));
+      if (!written.length && !merged.length && !questions.length) deps.tg.send(msg.chat_id, MSG().notTransaction());
+    }
+    questions.forEach((q) => ask_(q, msg.chat_id, deps, o));
+    unreadable.slice(0, MAX_UNREADABLE_CARDS).forEach((raw) => {
+      LG().ask('unreadable_row', { raw: String(raw || '').slice(0, 80), account }, msg.chat_id, deps, (pid) => MSG().unreadableRow(pid, raw));
+    });
+    return { info, written };
+  }
+
+  function ask_(q, chatId, deps, o) {
+    if (q.kind === 'possible_duplicate') {
+      LG().ask('possible_duplicate', { candidate: q.row, match_ids: q.matches.map((m) => m.id) }, chatId, deps, (pid) => MSG().possibleDuplicate(pid, q.row, q.matches, o));
+    } else if (q.kind === 'income_type') {
+      LG().ask('income_type', { txn_id: q.row.id, sender: q.row.merchant || '' }, chatId, deps, (pid) => MSG().incomeType(pid, q.row));
+    } else {
+      ST().ask(q.row, q.kind === 'self_transfer_source' ? 'from' : 'to', chatId, deps);
+    }
+  }
+
+  /** QuestionCard answers: mutasi_account, income_type (SplitRefund), unreadable_row. */
+  function answer(pending, option, cb, deps) {
+    if (['mutasi_account', 'income_type', 'unreadable_row'].indexOf(pending.kind) < 0) return false;
+    if (pending.status !== 'open') { deps.tg.answerCallback(cb.callback_id, MSG().alreadyProcessed()); return true; }
+    const p = LG().parseJson(pending.payload_json, {});
+    deps.store.resolvePending(pending.id, String(option));
+    deps.tg.answerCallback(cb.callback_id, '');
+    if (pending.kind === 'unreadable_row') { deps.tg.edit(cb.chat_id, cb.message_id, MSG().skippedRow()); return true; }
+    if (pending.kind === 'mutasi_account') {
+      const account = (p.options || [])[option];
+      if (!account) return true;
+      deps.tg.edit(cb.chat_id, cb.message_id, MSG().mutasiAccountPicked(account));
+      processDoc(p.doc, account, { chat_id: cb.chat_id, date: p.date }, deps, p.base, 'mutasi');
+      return true;
+    }
+    // income_type
+    const row = deps.store.getTransaction(p.txn_id);
+    const cat = INCOME_CATS[option];
+    if (!row || row.status !== 'ok' || !cat) { deps.tg.edit(cb.chat_id, cb.message_id, MSG().skippedRow()); return true; }
+    deps.store.updateTransaction(row.id, { category_id: cat, flag: '' });
+    const o = LG().opts(deps.store.context(), D().ymd(deps.now()));
+    deps.tg.edit(cb.chat_id, cb.message_id, MSG().incomeTypeDone(Object.assign({}, row, { category_id: cat }), option, o));
+    learnSender_(p.sender, cat, String(option), pending.id, deps);
+    return true;
+  }
+
+  /** Rule sender -> category only after Pal picks the same answer twice for that sender. */
+  function learnSender_(sender, cat, answer, pendingId, deps) {
+    const pattern = MER().normalize(sender);
+    if (!pattern || cat === 'income-others') return;
+    const before = deps.store.pendingByKind('income_type').filter((x) => x.id !== pendingId && x.status === 'resolved' && x.answer === answer
+      && MER().normalize(LG().parseJson(x.payload_json, {}).sender) === pattern);
+    if (before.length >= 1) deps.store.upsertRule({ pattern, match: 'exact', category_id: cat, nature: '', source: 'correction', now: D().iso(deps.now()) });
+  }
+
+  return { handle, processDoc, answer, dateOf };
+})();
+
+// ===== src/Flows/PhotoEntry.js =====
+/**
+ * Flow PhotoEntry (APP_FLOW): largest photo -> GPT mini vision (structured) -> branch:
+ * mutasi -> Mutasi; receipt paid by e-wallet -> EwalletReceipt; receipt -> one row (total);
+ * bank_app_receipt / transfer_proof -> rows via Mutasi.processDoc(mode 'photo') + Dedup.
+ */
+const PhotoEntry = (() => {
+  const MSG = () => (typeof Messages !== 'undefined' ? Messages : require('../Messages.js').Messages);
+  const LG = () => (typeof Ledger !== 'undefined' ? Ledger : require('./Ledger.js').Ledger);
+  const MUT = () => (typeof Mutasi !== 'undefined' ? Mutasi : require('./Mutasi.js').Mutasi);
+  const CLS = () => (typeof Classify !== 'undefined' ? Classify : require('../Core/Classify.js').Classify);
+  const CAT = () => (typeof Categorize !== 'undefined' ? Categorize : require('../Core/Categorize.js').Categorize);
+  const DD = () => (typeof Dedup !== 'undefined' ? Dedup : require('../Core/Dedup.js').Dedup);
+  const D = () => (typeof DateWib !== 'undefined' ? DateWib : require('../Core/DateWib.js').DateWib);
+  const PAY_ACCOUNTS = ['Cash', 'BCA', 'BNI', 'Jago'];
+  const EWALLET_OPTION = 'GoPay/ShopeePay';
+
+  /** Caption beats the image hint ("bayar pakai gopay", "cash"). */
+  function hint_(caption, docHint) {
+    const c = String(caption || '').toLowerCase();
+    if (/gopay/.test(c)) return 'gopay';
+    if (/shopee ?pay/.test(c)) return 'shopeepay';
+    if (/\b(cash|tunai)\b/.test(c)) return 'cash';
+    if (/\b(qris|debit|bca)\b/.test(c)) return 'qris';
+    return docHint || 'unknown';
+  }
+
+  /** msg = {update_id, chat_id, message_id, date, caption, photo:{file_id, file_unique_id}} */
+  function handle(msg, deps) {
+    const ph = msg.photo;
+    const today = D().ymd(D().fromUnix(msg.date));
+    if (DD().samePhoto(ph.file_unique_id, deps.store.transactionsSince(D().addDays(today, -60)))) {
+      deps.tg.send(msg.chat_id, MSG().photoSeen());
+      return { status: 'done' };
+    }
+    const ctx = deps.store.context();
+    const monthKey = 'llm_calls_' + D().ymd(deps.now()).slice(0, 7);
+    if (Number(ctx.state[monthKey] || 0) >= Number(ctx.state.llm_monthly_cap || 1500)) { deps.tg.send(msg.chat_id, MSG().quotaReached()); return { status: 'done' }; }
+    let doc;
+    try {
+      deps.tg.typing(msg.chat_id);
+      doc = deps.ai.parseImage(deps.tg.download(ph.file_id), msg.caption || '', { today, model: ctx.state.llm_model });
+      deps.store.bumpCounter(monthKey);
+    } catch (e) {
+      deps.store.logError('PhotoEntry', e.kind || 'openai_error', e.message, msg.update_id, {});
+      deps.tg.send(msg.chat_id, MSG().llmFailed());
+      return { status: 'error', error: e.message };
+    }
+    const base = {
+      batch_id: 'S' + ph.file_unique_id, tg_file_id: ph.file_id, inbox_update_id: String(msg.update_id),
+      raw_input: String(msg.caption || '[foto]').slice(0, 500),
+    };
+    if (!doc || doc.doc_kind === 'other') { deps.tg.send(msg.chat_id, MSG().notTransaction()); return { status: 'done' }; }
+    if (doc.currency && String(doc.currency).toUpperCase() !== 'IDR') { deps.tg.send(msg.chat_id, MSG().notRupiah()); return { status: 'done' }; }
+    if (doc.doc_kind === 'mutasi') return MUT().handle(doc, msg, deps, base);
+    if (doc.doc_kind === 'receipt') return receipt_(doc, msg, deps, base, ctx);
+    const account = doc.bank || CLS().bankAccount(msg.caption) || ctx.state.default_account || 'BCA';
+    MUT().processDoc(doc, account, msg, deps, base, 'photo');
+    return { status: 'done' };
+  }
+
+  function receipt_(doc, msg, deps, base, ctx) {
+    const t = (doc.transactions || [])[0] || {};
+    const amount = Number.isInteger(doc.total) && doc.total > 0 ? doc.total : t.amount;
+    if (!Number.isInteger(amount) || amount <= 0) { deps.tg.send(msg.chat_id, MSG().noAmount()); return { status: 'done' }; }
+    const date = MUT().dateOf(t, doc.year_visible, D().fromUnix(msg.date));
+    if (!date) { deps.tg.send(msg.chat_id, MSG().dateUnclear(doc.merchant || 'struk')); return { status: 'done' }; }
+    const summary = String(doc.items_summary || '').slice(0, 200);
+    const cat = CAT().categorize({ text: [doc.merchant, summary].join(' '), merchant: doc.merchant, type: 'expense' }, {
+      categories: ctx.categories, rules: ctx.rules, locationWords: LG().parseJson(ctx.state.location_words, []),
+    });
+    const row = Object.assign(CLS().blankRow(), base, {
+      created_at: D().iso(deps.now()), txn_date: date, txn_time: t.time || '', amount, merchant: doc.merchant || '',
+      note: summary || doc.merchant || 'struk', items: Number(doc.items_count) || 0, receipt_total: amount,
+      category_id: cat.category_id, nature: cat.nature, flag: cat.flag || '', source: 'photo', confidence: 0.85,
+    });
+    const heading = MSG().receiptHeading(doc.merchant, row.items, amount).text;
+    const hint = hint_(msg.caption, doc.payment_method_hint);
+    const pl = { candidate: row, heading, update_id: msg.update_id };
+    if (hint === 'gopay' || hint === 'shopeepay') {
+      LG().ask('ewallet_receipt', pl, msg.chat_id, deps, (pid) => MSG().ewalletReceipt(pid, hint === 'gopay' ? 'GoPay' : 'ShopeePay'));
+      return { status: 'done' };
+    }
+    if (hint === 'unknown') {
+      const options = PAY_ACCOUNTS.filter((a) => ctx.accounts.indexOf(a) >= 0).concat([EWALLET_OPTION]);
+      LG().ask('payment_method', Object.assign(pl, { options }), msg.chat_id, deps, (pid) => MSG().paymentMethod(pid, amount, options));
+      return { status: 'done' };
+    }
+    row.account = hint === 'cash' ? 'Cash' : 'BCA';
+    const r = settleCard_(row, heading, deps);
+    const mid = deps.tg.send(msg.chat_id, r.card);
+    if (r.pid) deps.store.setPendingMessage(r.pid, mid);
+    return { status: 'done' };
+  }
+
+  /**
+   * Dedup + write. @return {{card:Object, pid?:string}} card = heading + ConfirmCard / mergedCard /
+   * possible_duplicate question (pid set: caller stores the message id once sent or edited).
+   */
+  function settleCard_(row, heading, deps) {
+    const o = LG().opts(deps.store.context(), D().ymd(deps.now()));
+    const s = LG().settle(row, deps);
+    let card; let pid;
+    if (s.kind === 'merge') card = MSG().mergedCard(s.row, o);
+    else if (s.kind === 'ambiguous') {
+      pid = deps.store.addPending({ kind: 'possible_duplicate', payload_json: JSON.stringify({ candidate: row, match_ids: s.matches.map((m) => m.id) }), created_at: D().iso(deps.now()) });
+      card = MSG().possibleDuplicate(pid, row, s.matches, o);
+    } else card = MSG().confirmCard(deps.store.appendTransactions([row]), o);
+    return { card: Object.assign({}, card, { text: heading + '\n' + card.text }), pid };
+  }
+
+  /** QuestionCard answers: ewallet_receipt, payment_method. */
+  function answer(pending, option, cb, deps) {
+    if (pending.kind !== 'ewallet_receipt' && pending.kind !== 'payment_method') return false;
+    if (pending.status !== 'open') { deps.tg.answerCallback(cb.callback_id, MSG().alreadyProcessed()); return true; }
+    const p = LG().parseJson(pending.payload_json, {});
+    deps.store.resolvePending(pending.id, String(option));
+    deps.tg.answerCallback(cb.callback_id, '');
+    const skip = () => {
+      if (p.update_id) deps.store.inboxFinish(p.update_id, 'skipped_ewallet', '');
+      deps.tg.edit(cb.chat_id, cb.message_id, MSG().ewalletSkipped());
+    };
+    if (pending.kind === 'ewallet_receipt') {
+      if (option === 0) { skip(); return true; }
+      const options = PAY_ACCOUNTS.filter((a) => deps.store.context().accounts.indexOf(a) >= 0);
+      const pid = deps.store.addPending({ kind: 'payment_method', payload_json: JSON.stringify(Object.assign({}, p, { options })), created_at: D().iso(deps.now()) });
+      deps.store.setPendingMessage(pid, cb.message_id);
+      deps.tg.edit(cb.chat_id, cb.message_id, MSG().paymentMethod(pid, p.candidate.amount, options));
+      return true;
+    }
+    const picked = (p.options || [])[option];
+    if (!picked || picked === EWALLET_OPTION) { skip(); return true; }
+    const r = settleCard_(Object.assign({}, p.candidate, { account: picked }), p.heading, deps);
+    if (r.pid) deps.store.setPendingMessage(r.pid, cb.message_id);
+    deps.tg.edit(cb.chat_id, cb.message_id, r.card);
+    return true;
+  }
+
+  return { handle, answer };
+})();
+
 // ===== src/Flows/SelfTransfer.js =====
 /**
  * Flow SelfTransfer (APP_FLOW): which of Pal's accounts a transfer went to (or came from).
@@ -1311,6 +1591,48 @@ const Undo = (() => {
   return { handle, command, last };
 })();
 
+// ===== src/Flows/VoiceEntry.js =====
+/**
+ * Flow VoiceEntry (APP_FLOW): Telegram voice -> OpenAI transcription (id) -> TextEntry step 4+.
+ * source=voice, raw_input=transcript, tg_file_id=voice file; ConfirmCard starts with the transcript.
+ */
+const VoiceEntry = (() => {
+  const MSG = () => (typeof Messages !== 'undefined' ? Messages : require('../Messages.js').Messages);
+  const TE = () => (typeof TextEntry !== 'undefined' ? TextEntry : require('./TextEntry.js').TextEntry);
+  const D = () => (typeof DateWib !== 'undefined' ? DateWib : require('../Core/DateWib.js').DateWib);
+  const MAX_SECONDS = 120;
+
+  /** msg = {update_id, chat_id, message_id, date, voice:{file_id, duration}} */
+  function handle(msg, deps) {
+    const v = msg.voice || {};
+    if (Number(v.duration || 0) > MAX_SECONDS) { deps.tg.send(msg.chat_id, MSG().voiceTooLong()); return { status: 'done' }; }
+    const ctx = deps.store.context();
+    const monthKey = 'llm_calls_' + D().ymd(deps.now()).slice(0, 7);
+    if (Number(ctx.state[monthKey] || 0) >= Number(ctx.state.llm_monthly_cap || 1500)) {
+      deps.tg.send(msg.chat_id, MSG().quotaReached());
+      return { status: 'done' };
+    }
+    let transcript;
+    try {
+      deps.tg.typing(msg.chat_id);
+      const blob = deps.tg.download(v.file_id);
+      transcript = String(deps.ai.transcribe(blob, { model: ctx.state.stt_model }) || '').replace(/\s+/g, ' ').trim();
+      deps.store.bumpCounter(monthKey);
+    } catch (e) {
+      deps.store.logError('VoiceEntry', e.kind || 'openai_error', e.message, msg.update_id, {});
+      deps.tg.send(msg.chat_id, MSG().llmFailed());
+      return { status: 'error', error: e.message };
+    }
+    if (!transcript) { deps.tg.send(msg.chat_id, MSG().voiceEmpty()); return { status: 'done' }; }
+    return TE().handle({
+      update_id: msg.update_id, chat_id: msg.chat_id, message_id: msg.message_id, date: msg.date,
+      text: transcript, source: 'voice', file_id: v.file_id, heading: MSG().voiceHeading(transcript).text,
+    }, deps);
+  }
+
+  return { handle, MAX_SECONDS };
+})();
+
 // ===== src/Fmt.js =====
 /** Fmt: Rupiah, short dates and HTML escaping for Telegram (DESIGN_SPEC §2). Pure. */
 const Fmt = (() => {
@@ -1329,13 +1651,18 @@ const Fmt = (() => {
     const [y, m, dd] = s.split('-').map(Number);
     return `${dd} ${MON[m - 1]}` + (String(y) !== today.slice(0, 4) ? ` ${y}` : '');
   }
+  /** '9 Des' (or '28 Des 2025' in another year), never 'hari ini'/'kemarin'. */
+  function dayMonth(ymd, today) {
+    const [y, m, dd] = String(ymd || '').slice(0, 10).split('-').map(Number);
+    return `${dd} ${MON[m - 1]}` + (String(y) !== String(today || '').slice(0, 4) ? ` ${y}` : '');
+  }
   /** Escape dynamic text for Telegram HTML parse mode. */
   function esc(s) {
     return String(s === null || s === undefined ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   }
   /** "makan siang" -> "Makan siang". */
   function cap(s) { s = String(s || '').trim(); return s.charAt(0).toUpperCase() + s.slice(1); }
-  return { rupiah, dateShort, esc, cap };
+  return { rupiah, dateShort, dayMonth, esc, cap };
 })();
 
 // ===== src/Infra/Gmail.js =====
@@ -1432,6 +1759,7 @@ const Log = (() => {
  */
 const OpenAI = (() => {
   const URL = 'https://api.openai.com/v1/chat/completions';
+  const STT_URL = 'https://api.openai.com/v1/audio/transcriptions';
   const nullable = (t) => ({ type: [t, 'null'] });
 
   function textSchema_(accounts) {
@@ -1478,14 +1806,18 @@ const OpenAI = (() => {
   }
 
   function call_(body) {
+    return request_(URL, { contentType: 'application/json', payload: JSON.stringify(body) });
+  }
+
+  /** POST with retry 429/5xx (1s, 3s). opts = UrlFetch params (payload, contentType?). */
+  function request_(url, opts) {
     const waits = [1000, 3000];
     for (let attempt = 0; ; attempt++) {
       let code = 0; let text = '';
       try {
-        const res = UrlFetchApp.fetch(URL, {
-          method: 'post', contentType: 'application/json', muteHttpExceptions: true,
-          headers: { Authorization: 'Bearer ' + Props.get('OPENAI_API_KEY') }, payload: JSON.stringify(body),
-        });
+        const res = UrlFetchApp.fetch(url, Object.assign({
+          method: 'post', muteHttpExceptions: true, headers: { Authorization: 'Bearer ' + Props.get('OPENAI_API_KEY') },
+        }, opts));
         code = res.getResponseCode(); text = res.getContentText();
       } catch (e) { code = 599; text = 'fetch failed'; }
       if (code === 200) return JSON.parse(text);
@@ -1498,20 +1830,93 @@ const OpenAI = (() => {
     }
   }
 
-  /** @return {{items:Object[]}} */
-  function parseText(text, ctx) {
-    const res = call_({
-      model: ctx.model || Store.context().state.llm_model || 'gpt-4o-mini',
-      temperature: 0,
-      messages: [{ role: 'system', content: systemPrompt_(ctx) }, { role: 'user', content: String(text).slice(0, 1000) }],
-      response_format: { type: 'json_schema', json_schema: textSchema_(ctx.accounts) },
-    });
+  function content_(res) {
     const msg = res.choices && res.choices[0] && res.choices[0].message;
     if (!msg || msg.refusal || !msg.content) { const e = new Error('openai empty/refusal'); e.kind = 'openai_refusal'; throw e; }
     return JSON.parse(msg.content);
   }
+  const model_ = (ctx) => ctx.model || Store.context().state.llm_model || 'gpt-4o-mini';
 
-  return { parseText };
+  /** @return {{items:Object[]}} */
+  function parseText(text, ctx) {
+    const res = call_({
+      model: model_(ctx),
+      temperature: 0,
+      messages: [{ role: 'system', content: systemPrompt_(ctx) }, { role: 'user', content: String(text).slice(0, 1000) }],
+      response_format: { type: 'json_schema', json_schema: textSchema_(ctx.accounts) },
+    });
+    return content_(res);
+  }
+
+  function imageSchema_() {
+    const int = () => nullable('integer');
+    return {
+      name: 'document', strict: true,
+      schema: {
+        type: 'object', additionalProperties: false,
+        required: ['doc_kind', 'bank', 'payment_method_hint', 'currency', 'year_visible', 'merchant', 'total', 'items_count', 'items_summary', 'transactions'],
+        properties: {
+          doc_kind: { type: 'string', enum: ['receipt', 'bank_app_receipt', 'mutasi', 'transfer_proof', 'other'] },
+          bank: { type: ['string', 'null'], enum: ['BCA', 'BNI', 'Jago', null] },
+          payment_method_hint: { type: 'string', enum: ['cash', 'qris', 'gopay', 'shopeepay', 'debit', 'unknown'] },
+          currency: { type: 'string', description: 'ISO code of the amounts, e.g. IDR' },
+          year_visible: { type: 'boolean', description: 'true only if a year is printed on the document' },
+          merchant: { type: 'string', description: 'Store name for receipts, else empty' },
+          total: Object.assign(int(), { description: 'Receipt grand total in rupiah (integer), null if not a receipt' }),
+          items_count: { type: 'integer' },
+          items_summary: { type: 'string', description: 'Receipt items, short, comma separated, max 200 chars' },
+          transactions: {
+            type: 'array',
+            description: 'receipt: one entry (date/time/total). bank_app_receipt/transfer_proof: the transfer. mutasi: every row.',
+            items: {
+              type: 'object', additionalProperties: false,
+              required: ['day', 'month', 'year', 'time', 'amount', 'direction', 'description', 'counterparty', 'ref_no', 'pending', 'readable', 'raw'],
+              properties: {
+                day: int(), month: int(), year: Object.assign(nullable('integer'), { description: 'Only when printed. Never guess.' }),
+                time: Object.assign(nullable('string'), { description: 'HH:mm' }),
+                amount: Object.assign(int(), { description: 'Rupiah integer, null if unreadable' }),
+                direction: { type: 'string', enum: ['out', 'in'], description: 'DB/debit/keluar = out, CR/kredit/masuk = in' },
+                description: { type: 'string' }, counterparty: { type: 'string', description: 'Recipient/sender name if shown' },
+                ref_no: { type: 'string' }, pending: { type: 'boolean', description: 'Row marked PEND/pending' },
+                readable: { type: 'boolean', description: 'false if the row is cut off or the amount cannot be read' },
+                raw: { type: 'string', description: 'The row text as printed, max 80 chars' },
+              },
+            },
+          },
+        },
+      },
+    };
+  }
+
+  /** Receipt / bank screenshot / mutasi photo. blob = downloaded Telegram file (never its URL). */
+  function parseImage(blob, caption, ctx) {
+    const dataUrl = 'data:' + (blob.getContentType() || 'image/jpeg') + ';base64,' + Utilities.base64Encode(blob.getBytes());
+    const prompt = [
+      'Kamu membaca foto keuangan pribadi (Indonesia, Rupiah). Isi schema.',
+      `Hari ini ${ctx.today} (WIB). Jangan menebak tahun: isi year hanya kalau tercetak.`,
+      'doc_kind: receipt = struk belanja; bank_app_receipt = bukti transaksi dari aplikasi bank; transfer_proof = bukti transfer; mutasi = daftar mutasi rekening; other = bukan transaksi.',
+      'Semua nominal integer rupiah (Rp18.000 = 18000; IDR 32,000.00 = 32000).',
+      'payment_method_hint dari struk atau caption (QRIS, debit, GoPay, ShopeePay, tunai/cash).',
+      'Jangan tulis nomor rekening atau nomor kartu di field mana pun.',
+    ].join('\n');
+    const user = [{ type: 'image_url', image_url: { url: dataUrl } }];
+    if (caption) user.unshift({ type: 'text', text: 'Caption: ' + String(caption).slice(0, 200) });
+    const res = call_({
+      model: model_(ctx), temperature: 0,
+      messages: [{ role: 'system', content: prompt }, { role: 'user', content: user }],
+      response_format: { type: 'json_schema', json_schema: imageSchema_() },
+    });
+    return content_(res);
+  }
+
+  /** Voice note (Telegram OGG) -> text. Model from State.stt_model. */
+  function transcribe(blob, ctx) {
+    const file = blob.copyBlob().setName('voice.ogg');
+    const res = request_(STT_URL, { payload: { file, model: (ctx && ctx.model) || 'gpt-4o-mini-transcribe', language: 'id', response_format: 'json' } });
+    return res.text || '';
+  }
+
+  return { parseText, parseImage, transcribe };
 })();
 
 // ===== src/Infra/Props.js =====
@@ -1651,6 +2056,7 @@ const Store = (() => {
       return id;
     });
   }
+  function pendingByKind(kind) { return Sheets.readAll('Pending').filter((r) => r.kind === kind); }
   function getPending(id) { return Sheets.readAll('Pending').find((r) => r.id === id) || null; }
   function setPendingMessage(id, mid) { Lock.withLock(() => Sheets.updateBy('Pending', 'id', id, { tg_message_id: mid })); }
   function resolvePending(id, answer) {
@@ -1690,7 +2096,7 @@ const Store = (() => {
   return {
     upsertRule, markVoided, canRestore, rememberCard, cardIds,
     context, setState, bumpCounter, transactionsSince, getTransaction, appendTransactions, updateTransaction,
-    addPending, getPending, setPendingMessage, resolvePending, logError, inboxSeen, inboxStart, inboxFinish,
+    addPending, getPending, pendingByKind, setPendingMessage, resolvePending, logError, inboxSeen, inboxStart, inboxFinish,
   };
 })();
 
@@ -1729,7 +2135,14 @@ const Telegram = (() => {
   }
   function answerCallback(id, text) { try { api('answerCallbackQuery', { callback_query_id: id, text: text || '' }); } catch (e) { /* expired query */ } }
   function typing(chatId) { try { api('sendChatAction', { chat_id: chatId, action: 'typing' }); } catch (e) { /* cosmetic */ } }
-  return { api, send, edit, answerCallback, typing };
+  /** Download a file the bot received. The file URL holds the token: it is never logged or passed on. */
+  function download(fileId) {
+    const f = api('getFile', { file_id: fileId });
+    const res = UrlFetchApp.fetch('https://api.telegram.org/file/bot' + Props.get('TELEGRAM_BOT_TOKEN') + '/' + f.file_path, { muteHttpExceptions: true });
+    if (res.getResponseCode() !== 200) { const e = new Error('telegram download ' + res.getResponseCode()); e.kind = 'telegram_file'; throw e; }
+    return res.getBlob();
+  }
+  return { api, send, edit, answerCallback, typing, download };
 })();
 
 // ===== src/Main.js =====
@@ -1953,6 +2366,82 @@ const Messages = (() => {
     return { text, keyboard: kb };
   }
 
+  /** VoiceEntry */
+  const voiceHeading = (transcript) => ({ text: `🎙 "${fmt_().esc(String(transcript).slice(0, 300))}"` });
+  const voiceTooLong = () => ({ text: 'Voice note maksimal 2 menit ya. Pecah jadi beberapa.' });
+  const voiceEmpty = () => ({ text: 'Suaranya nggak kebaca, coba ulang atau ketik aja.' });
+
+  /** PhotoEntry / Mutasi / SplitRefund */
+  const photoSeen = () => ({ text: 'Foto ini sudah pernah aku catat.' });
+  const notTransaction = () => ({ text: "Ini bukan struk atau mutasi kayaknya. Kalau iya, kirim ulang dengan caption, misal 'struk cash'." });
+  const notRupiah = () => ({ text: 'Nominal di foto ini bukan Rupiah, jadi belum aku catat. Ketik nominal Rupiah-nya, misal: makan 85rb.' });
+  /** "Struk Warung Contoh, 3 item, total Rp87.500." */
+  function receiptHeading(merchant, items, total) {
+    const parts = [`Struk${merchant ? ' ' + fmt_().esc(merchant) : ''}`];
+    if (items > 0) parts.push(`${items} item`);
+    if (total > 0) parts.push(`total ${fmt_().rupiah(total)}`);
+    return { text: parts.join(', ') + '.' };
+  }
+  function ewalletReceipt(pendingId, wallet) {
+    return {
+      text: `Struk ini dibayar pakai ${fmt_().esc(wallet)} ya? Top up ${fmt_().esc(wallet)} sudah dihitung pengeluaran, jadi struk ini nggak aku catat lagi biar nggak dobel.`,
+      keyboard: [[{ text: 'Oke, jangan dicatat', callback_data: `p|${pendingId}|0` }, { text: 'Bukan, catat', callback_data: `p|${pendingId}|1` }]],
+    };
+  }
+  /** payment_method: options = account names (+ 'GoPay/ShopeePay'). */
+  function paymentMethod(pendingId, amount, options) {
+    const btns = options.map((o, i) => ({ text: o, callback_data: `p|${pendingId}|${i}` }));
+    const kb = [];
+    for (let i = 0; i < btns.length; i += 3) kb.push(btns.slice(i, i + 3));
+    return { text: `Struk ${fmt_().rupiah(amount)} ini bayarnya pakai apa?`, keyboard: kb };
+  }
+  const ewalletSkipped = () => ({ text: 'Oke, struk ini nggak aku catat (sudah terhitung dari top up).' });
+  function mutasiAccount(pendingId, options) {
+    return { text: 'Ini mutasi rekening mana?', keyboard: [options.map((o, i) => ({ text: o, callback_data: `p|${pendingId}|${i}` }))] };
+  }
+  const mutasiAccountPicked = (account) => ({ text: `Oke, mutasi ${fmt_().esc(account)}.` });
+  /**
+   * Mutasi summary. info = {account, from, to, total, verified, fresh, ask, skipped, unreadable}
+   * "Mutasi BCA 4–10 Des: 18 baris.\n14 sudah tercatat (✓ verified), 3 baru, 1 perlu kamu cek."
+   */
+  function mutasiSummary(info, rows, opts) {
+    const F = fmt_();
+    let range = '';
+    if (info.from) {
+      const b = F.dayMonth(info.to, opts.today);
+      const sameMonth = info.from.slice(0, 7) === info.to.slice(0, 7);
+      range = ' ' + (info.from === info.to ? b : sameMonth ? `${Number(info.from.slice(8, 10))}–${b}` : `${F.dayMonth(info.from, opts.today)}–${b}`);
+    }
+    const counts = [`${info.verified} sudah tercatat (✓ verified)`, `${info.fresh} baru`];
+    if (info.ask) counts.push(`${info.ask} perlu kamu cek`);
+    if (info.skipped) counts.push(`${info.skipped} dilewati (masih pending)`);
+    if (info.unreadable) counts.push(`${info.unreadable} nggak kebaca`);
+    const lines = rows.map((r) => line(Object.assign({}, r, { source: 'text' }), opts));
+    return { text: [`Mutasi ${F.esc(info.account)}${range}: ${info.total} baris.`, counts.join(', ') + '.'].concat(lines).join('\n') };
+  }
+  /** income_type (SplitRefund). */
+  const INCOME_TYPES = ['Ganti patungan', 'Freelance', 'Jual barang', 'Lainnya'];
+  function incomeType(pendingId, row) {
+    const who = row.merchant ? ` dari ${fmt_().esc(row.merchant)}` : '';
+    return {
+      text: `${fmt_().rupiah(row.amount)} masuk${who}. Ini apa?`,
+      keyboard: [INCOME_TYPES.slice(0, 2).map((t, i) => ({ text: t, callback_data: `p|${pendingId}|${i}` })),
+        INCOME_TYPES.slice(2).map((t, i) => ({ text: t, callback_data: `p|${pendingId}|${i + 2}` }))],
+    };
+  }
+  /** "Oke, dicatat sebagai ganti patungan: + Rp50.000 · BCA · Split refund" */
+  function incomeTypeDone(row, option, opts) {
+    const F = fmt_();
+    return { text: `Oke, dicatat sebagai ${INCOME_TYPES[option].toLowerCase()}: + ${F.rupiah(row.amount)} · ${F.esc(row.account)} · ${F.esc(opts.categoryName(row.category_id))}` };
+  }
+  function unreadableRow(pendingId, raw) {
+    return {
+      text: `1 baris mutasi nggak kebaca: '${fmt_().esc(String(raw || '').slice(0, 60))}'. Ketik nominal dan keterangannya, atau lewati.`,
+      keyboard: [[{ text: 'Lewati', callback_data: `p|${pendingId}|0` }]],
+    };
+  }
+  const skippedRow = () => ({ text: 'Oke, dilewati.' });
+
   const help = () => ({
     text: 'Ketik aja seperti chat:\n• kopi 18rb\n• parkir 5rb, makan siang 30rb bni\n• kemarin bensin 50rb cash\n' +
       'Kirim foto struk atau screenshot mutasi, atau voice note.\nTransaksi myBCA masuk sendiri dari email.',
@@ -1976,8 +2465,7 @@ const Messages = (() => {
   const alreadyProcessed = () => 'Sudah diproses';
   const notYet = () => 'Fitur ini belum aktif (versi Dev).';
   const cancelled = () => ({ text: 'Oke, nggak jadi dicatat.' });
-  const mediaNotYet = () => ({ text: 'Foto dan voice note belum bisa aku baca di versi ini. Ketik aja dulu, misal: kopi 18rb.' });
-  /** Setup checklist for /start (DESIGN_SPEC §3). s = {email, owner, jago} booleans. */
+    /** Setup checklist for /start (DESIGN_SPEC §3). s = {email, owner, jago} booleans. */
   function setupChecks(s) {
     return [
       { label: 'email BCA', ok: s.email, fix: 'belum ada email transaksi BCA yang masuk. Pastikan notifikasi email myBCA dikirim ke Gmail ini.' },
@@ -1988,9 +2476,11 @@ const Messages = (() => {
 
   return {
     line, confirmCard, mergedCard, amountSuspicious, possibleDuplicate, help, start, noAmount, llmFailed, quotaReached,
-    editIgnored, sheetBusy, tooManyItems, dateUnclear, unknownCommand, buttonExpired, alreadyProcessed, notYet, cancelled, mediaNotYet, setupChecks,
+    editIgnored, sheetBusy, tooManyItems, dateUnclear, unknownCommand, buttonExpired, alreadyProcessed, notYet, cancelled, setupChecks,
     categoryGroups, categoryList, accountList, ruleLearned, lastList, nothingToUndo,
-    emailBatchCard, rowMenu, selfTransfer,
+    emailBatchCard, rowMenu, selfTransfer, voiceHeading, voiceTooLong, voiceEmpty,
+    photoSeen, notTransaction, notRupiah, receiptHeading, ewalletReceipt, paymentMethod, ewalletSkipped, mutasiAccount, mutasiAccountPicked,
+    mutasiSummary, incomeType, incomeTypeDone, unreadableRow, skippedRow, INCOME_TYPES,
   };
 })();
 
@@ -2008,6 +2498,9 @@ const Router = (() => {
   const UN = () => (typeof Undo !== 'undefined' ? Undo : require('./Flows/Undo.js').Undo);
   const CARDS = () => (typeof Cards !== 'undefined' ? Cards : require('./Flows/Cards.js').Cards);
   const ST = () => (typeof SelfTransfer !== 'undefined' ? SelfTransfer : require('./Flows/SelfTransfer.js').SelfTransfer);
+  const VE = () => (typeof VoiceEntry !== 'undefined' ? VoiceEntry : require('./Flows/VoiceEntry.js').VoiceEntry);
+  const PE = () => (typeof PhotoEntry !== 'undefined' ? PhotoEntry : require('./Flows/PhotoEntry.js').PhotoEntry);
+  const MUT = () => (typeof Mutasi !== 'undefined' ? Mutasi : require('./Flows/Mutasi.js').Mutasi);
   const D = () => (typeof DateWib !== 'undefined' ? DateWib : require('./Core/DateWib.js').DateWib);
 
   function kindOf_(m) {
@@ -2037,10 +2530,12 @@ const Router = (() => {
     try {
       if (kind === 'callback') status = callback_(cq, deps);
       else if (kind === 'edited') { deps.tg.send(chatId, MSG().editIgnored()); status = 'ignored'; }
-      else if (kind !== 'text') deps.tg.send(chatId, MSG().mediaNotYet());
       else {
-        const msg = { update_id: update.update_id, chat_id: chatId, message_id: m.message_id, date: m.date, text: m.text || '' };
-        const r = /^\//.test(msg.text.trim()) ? CMD().handle(msg, deps) : TE().handle(msg, deps);
+        const msg = { update_id: update.update_id, chat_id: chatId, message_id: m.message_id, date: m.date, text: m.text || '', caption: m.caption || '' };
+        let r;
+        if (kind === 'voice') r = VE().handle(Object.assign(msg, { voice: m.voice }), deps);
+        else if (kind === 'photo') r = PE().handle(Object.assign(msg, { photo: m.photo[m.photo.length - 1] }), deps);
+        else r = /^\//.test(msg.text.trim()) ? CMD().handle(msg, deps) : TE().handle(msg, deps);
         status = r.status; error = r.error || '';
       }
     } catch (e) {
@@ -2053,7 +2548,7 @@ const Router = (() => {
   }
 
   /** Flows that answer QuestionCards (Pending), each returns false for kinds it does not own. */
-  function answerers_() { return [TE(), ST()]; }
+  function answerers_() { return [TE(), ST(), PE(), MUT()]; }
 
   function callback_(cq, deps) {
     const parts = String(cq.data || '').split('|');

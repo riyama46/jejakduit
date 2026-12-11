@@ -1,0 +1,139 @@
+/**
+ * Flow Mutasi (APP_FLOW) + SplitRefund answers. Also used by PhotoEntry for bank-app receipts and
+ * transfer proofs (mode 'photo'): each line goes through Classify + Dedup, then write or ask.
+ * doc = OpenAI.parseImage result; base = {batch_id, tg_file_id, inbox_update_id, raw_input}.
+ */
+const Mutasi = (() => {
+  const MSG = () => (typeof Messages !== 'undefined' ? Messages : require('../Messages.js').Messages);
+  const LG = () => (typeof Ledger !== 'undefined' ? Ledger : require('./Ledger.js').Ledger);
+  const CLS = () => (typeof Classify !== 'undefined' ? Classify : require('../Core/Classify.js').Classify);
+  const ST = () => (typeof SelfTransfer !== 'undefined' ? SelfTransfer : require('./SelfTransfer.js').SelfTransfer);
+  const MER = () => (typeof Merchant !== 'undefined' ? Merchant : require('../Core/Merchant.js').Merchant);
+  const D = () => (typeof DateWib !== 'undefined' ? DateWib : require('../Core/DateWib.js').DateWib);
+  const BANKS = ['BCA', 'BNI', 'Jago'];
+  const INCOME_CATS = ['income-split-refund', 'income-freelance', 'income-sales', 'income-others'];
+  const MAX_UNREADABLE_CARDS = 3;
+
+  /** Day/month(/year) of a line -> 'YYYY-MM-DD' or null when unclear. Year only when printed. */
+  function dateOf(t, yearVisible, msgDate) {
+    if (!t.day || !t.month) return D().ymd(msgDate);
+    const r = D().resolve({ day: t.day, month: t.month, year: yearVisible && t.year ? t.year : undefined }, msgDate);
+    return r.ask ? null : r.date;
+  }
+
+  /** Entry from PhotoEntry for doc_kind=mutasi. */
+  function handle(doc, msg, deps, base) {
+    const account = doc.bank || CLS().bankAccount(msg.caption);
+    if (!account) {
+      const options = BANKS.filter((b) => deps.store.context().accounts.indexOf(b) >= 0);
+      LG().ask('mutasi_account', { doc, base, chat_id: msg.chat_id, date: msg.date, options }, msg.chat_id, deps,
+        (pid) => MSG().mutasiAccount(pid, options));
+      return { status: 'done' };
+    }
+    processDoc(doc, account, msg, deps, base, 'mutasi');
+    return { status: 'done' };
+  }
+
+  /**
+   * Classify + Dedup + write every line. mode 'mutasi' (summary card, verify, skip PEND) or
+   * 'photo' (bank-app receipt / transfer proof: ConfirmCard like TextEntry).
+   */
+  function processDoc(doc, account, msg, deps, base, mode) {
+    const ctx = deps.store.context();
+    const msgDate = D().fromUnix(msg.date);
+    const nowIso = D().iso(deps.now());
+    const o = LG().opts(ctx, D().ymd(deps.now()));
+    const cctx = {
+      categories: ctx.categories, rules: ctx.rules, locationWords: LG().parseJson(ctx.state.location_words, []),
+      ownerPatterns: CLS().ownerPatterns(ctx.state.owner_name_patterns), account, batchId: base.batch_id, nowIso, fileId: base.tg_file_id,
+    };
+    const info = { account, total: 0, verified: 0, fresh: 0, ask: 0, skipped: 0, unreadable: 0, from: '', to: '' };
+    const toWrite = []; const merged = []; const questions = []; const unreadable = [];
+
+    (doc.transactions || []).forEach((t) => {
+      info.total++;
+      if (mode === 'mutasi' && t.pending) { info.skipped++; return; }
+      const date = dateOf(t, doc.year_visible, msgDate);
+      if (!t.readable || !Number.isInteger(t.amount) || t.amount <= 0 || !date) { info.unreadable++; unreadable.push(t.raw || t.description); return; }
+      if (!info.from || date < info.from) info.from = date;
+      if (!info.to || date > info.to) info.to = date;
+      const line = { direction: t.direction, amount: t.amount, txn_date: date, txn_time: t.time || '', description: t.description, counterparty: t.counterparty, ref_no: t.ref_no || '' };
+      const c = CLS().fromMutasiLine(line, cctx);
+      const row = Object.assign(c.row, { inbox_update_id: base.inbox_update_id, raw_input: base.raw_input || c.row.raw_input });
+      if (mode === 'photo') Object.assign(row, { source: 'photo', confidence: 0.85 });
+      const probe = { account, type: t.direction === 'in' ? 'income' : 'expense', direction: t.direction, to_account: '' };
+      const s = LG().settle(row, deps, probe);
+      if (s.kind === 'merge') { info.verified++; merged.push(s.row); return; }
+      if (s.kind === 'ambiguous') { info.ask++; questions.push({ kind: 'possible_duplicate', row, matches: s.matches }); return; }
+      if (c.ask === 'self_transfer_target' || c.ask === 'self_transfer_source') { info.ask++; questions.push({ kind: c.ask, row }); return; }
+      toWrite.push({ row, ask: c.ask });
+    });
+
+    const written = toWrite.length ? deps.store.appendTransactions(toWrite.map((x) => x.row)) : [];
+    info.fresh = written.length;
+    written.forEach((w, i) => { if (toWrite[i].ask === 'income_type') { info.ask++; questions.push({ kind: 'income_type', row: w }); } });
+
+    if (mode === 'mutasi') {
+      if (info.to) deps.store.setState('last_verified_' + account, info.to);
+      deps.tg.send(msg.chat_id, MSG().mutasiSummary(info, written, o));
+    } else {
+      if (written.length) deps.tg.send(msg.chat_id, MSG().confirmCard(written, o));
+      merged.forEach((r) => deps.tg.send(msg.chat_id, MSG().mergedCard(r, o)));
+      if (!written.length && !merged.length && !questions.length) deps.tg.send(msg.chat_id, MSG().notTransaction());
+    }
+    questions.forEach((q) => ask_(q, msg.chat_id, deps, o));
+    unreadable.slice(0, MAX_UNREADABLE_CARDS).forEach((raw) => {
+      LG().ask('unreadable_row', { raw: String(raw || '').slice(0, 80), account }, msg.chat_id, deps, (pid) => MSG().unreadableRow(pid, raw));
+    });
+    return { info, written };
+  }
+
+  function ask_(q, chatId, deps, o) {
+    if (q.kind === 'possible_duplicate') {
+      LG().ask('possible_duplicate', { candidate: q.row, match_ids: q.matches.map((m) => m.id) }, chatId, deps, (pid) => MSG().possibleDuplicate(pid, q.row, q.matches, o));
+    } else if (q.kind === 'income_type') {
+      LG().ask('income_type', { txn_id: q.row.id, sender: q.row.merchant || '' }, chatId, deps, (pid) => MSG().incomeType(pid, q.row));
+    } else {
+      ST().ask(q.row, q.kind === 'self_transfer_source' ? 'from' : 'to', chatId, deps);
+    }
+  }
+
+  /** QuestionCard answers: mutasi_account, income_type (SplitRefund), unreadable_row. */
+  function answer(pending, option, cb, deps) {
+    if (['mutasi_account', 'income_type', 'unreadable_row'].indexOf(pending.kind) < 0) return false;
+    if (pending.status !== 'open') { deps.tg.answerCallback(cb.callback_id, MSG().alreadyProcessed()); return true; }
+    const p = LG().parseJson(pending.payload_json, {});
+    deps.store.resolvePending(pending.id, String(option));
+    deps.tg.answerCallback(cb.callback_id, '');
+    if (pending.kind === 'unreadable_row') { deps.tg.edit(cb.chat_id, cb.message_id, MSG().skippedRow()); return true; }
+    if (pending.kind === 'mutasi_account') {
+      const account = (p.options || [])[option];
+      if (!account) return true;
+      deps.tg.edit(cb.chat_id, cb.message_id, MSG().mutasiAccountPicked(account));
+      processDoc(p.doc, account, { chat_id: cb.chat_id, date: p.date }, deps, p.base, 'mutasi');
+      return true;
+    }
+    // income_type
+    const row = deps.store.getTransaction(p.txn_id);
+    const cat = INCOME_CATS[option];
+    if (!row || row.status !== 'ok' || !cat) { deps.tg.edit(cb.chat_id, cb.message_id, MSG().skippedRow()); return true; }
+    deps.store.updateTransaction(row.id, { category_id: cat, flag: '' });
+    const o = LG().opts(deps.store.context(), D().ymd(deps.now()));
+    deps.tg.edit(cb.chat_id, cb.message_id, MSG().incomeTypeDone(Object.assign({}, row, { category_id: cat }), option, o));
+    learnSender_(p.sender, cat, String(option), pending.id, deps);
+    return true;
+  }
+
+  /** Rule sender -> category only after Pal picks the same answer twice for that sender. */
+  function learnSender_(sender, cat, answer, pendingId, deps) {
+    const pattern = MER().normalize(sender);
+    if (!pattern || cat === 'income-others') return;
+    const before = deps.store.pendingByKind('income_type').filter((x) => x.id !== pendingId && x.status === 'resolved' && x.answer === answer
+      && MER().normalize(LG().parseJson(x.payload_json, {}).sender) === pattern);
+    if (before.length >= 1) deps.store.upsertRule({ pattern, match: 'exact', category_id: cat, nature: '', source: 'correction', now: D().iso(deps.now()) });
+  }
+
+  return { handle, processDoc, answer, dateOf };
+})();
+
+if (typeof module !== 'undefined') module.exports = { Mutasi };

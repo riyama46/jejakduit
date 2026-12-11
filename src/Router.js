@@ -11,6 +11,9 @@ const Router = (() => {
   const UN = () => (typeof Undo !== 'undefined' ? Undo : require('./Flows/Undo.js').Undo);
   const CARDS = () => (typeof Cards !== 'undefined' ? Cards : require('./Flows/Cards.js').Cards);
   const ST = () => (typeof SelfTransfer !== 'undefined' ? SelfTransfer : require('./Flows/SelfTransfer.js').SelfTransfer);
+  const VE = () => (typeof VoiceEntry !== 'undefined' ? VoiceEntry : require('./Flows/VoiceEntry.js').VoiceEntry);
+  const PE = () => (typeof PhotoEntry !== 'undefined' ? PhotoEntry : require('./Flows/PhotoEntry.js').PhotoEntry);
+  const MUT = () => (typeof Mutasi !== 'undefined' ? Mutasi : require('./Flows/Mutasi.js').Mutasi);
   const D = () => (typeof DateWib !== 'undefined' ? DateWib : require('./Core/DateWib.js').DateWib);
 
   function kindOf_(m) {
@@ -40,10 +43,12 @@ const Router = (() => {
     try {
       if (kind === 'callback') status = callback_(cq, deps);
       else if (kind === 'edited') { deps.tg.send(chatId, MSG().editIgnored()); status = 'ignored'; }
-      else if (kind !== 'text') deps.tg.send(chatId, MSG().mediaNotYet());
       else {
-        const msg = { update_id: update.update_id, chat_id: chatId, message_id: m.message_id, date: m.date, text: m.text || '' };
-        const r = /^\//.test(msg.text.trim()) ? CMD().handle(msg, deps) : TE().handle(msg, deps);
+        const msg = { update_id: update.update_id, chat_id: chatId, message_id: m.message_id, date: m.date, text: m.text || '', caption: m.caption || '' };
+        let r;
+        if (kind === 'voice') r = VE().handle(Object.assign(msg, { voice: m.voice }), deps);
+        else if (kind === 'photo') r = PE().handle(Object.assign(msg, { photo: m.photo[m.photo.length - 1] }), deps);
+        else r = /^\//.test(msg.text.trim()) ? CMD().handle(msg, deps) : TE().handle(msg, deps);
         status = r.status; error = r.error || '';
       }
     } catch (e) {
@@ -56,7 +61,7 @@ const Router = (() => {
   }
 
   /** Flows that answer QuestionCards (Pending), each returns false for kinds it does not own. */
-  function answerers_() { return [TE(), ST()]; }
+  function answerers_() { return [TE(), ST(), PE(), MUT()]; }
 
   function callback_(cq, deps) {
     const parts = String(cq.data || '').split('|');

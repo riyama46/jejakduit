@@ -6,6 +6,7 @@ function makeDeps({ rows = [], rules = [], state = {}, aiResult = null, aiError 
   const pending = [];
   const sent = [];
   const sentOpts = [];
+  const inboxDone = {};
   const stateSet = {};
   const edits = [];
   const answers = [];
@@ -29,6 +30,8 @@ function makeDeps({ rows = [], rules = [], state = {}, aiResult = null, aiError 
     resolvePending: (id, answer) => Object.assign(pending.find((p) => p.id === id), { status: 'resolved', answer }),
     logError: (where, kind, message) => errors.push({ where, kind, message }),
     setState: (k, v) => { stateSet[k] = String(v); },
+    pendingByKind: (k) => pending.filter((p) => p.kind === k),
+    inboxFinish: (id, status) => { inboxDone[id] = status; },
     getPending: (id) => pending.find((p) => p.id === id) || null,
     bumpCounter: (k) => { counters[k] = String(Number(counters[k] || 0) + 1); },
     upsertRule: (r) => { const i = rules.findIndex((x) => x.pattern === r.pattern); if (i >= 0) Object.assign(rules[i], r); else rules.push(Object.assign({}, r)); },
@@ -43,11 +46,14 @@ function makeDeps({ rows = [], rules = [], state = {}, aiResult = null, aiError 
     edit: (chatId, messageId, card) => edits.push({ messageId, card }),
     answerCallback: (id, text) => answers.push(text),
     typing: () => {},
+    download: (fileId) => ({ fileId }),
   };
   const ai = {
     parseText: (text, ctx) => { aiCalls.push({ text, ctx }); if (aiError) throw aiError; return aiResult; },
+    parseImage: (blob, caption, ctx) => { aiCalls.push({ blob, caption, ctx }); if (aiError) throw aiError; return aiResult; },
+    transcribe: (blob, ctx) => { aiCalls.push({ blob, ctx }); if (aiError) throw aiError; return aiResult; },
   };
-  return { deps: { store, tg, ai, now: () => new Date(now), props: { allowedChatId: '42' } }, sentOpts, stateSet, rules, voided, tx, pending, sent, edits, answers, errors, aiCalls, counters };
+  return { deps: { store, tg, ai, now: () => new Date(now), props: { allowedChatId: '42' } }, sentOpts, stateSet, inboxDone, rules, voided, tx, pending, sent, edits, answers, errors, aiCalls, counters };
 }
 
 // 2026-12-11 20:00 WIB

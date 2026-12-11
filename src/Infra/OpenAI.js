@@ -5,6 +5,7 @@
  */
 const OpenAI = (() => {
   const URL = 'https://api.openai.com/v1/chat/completions';
+  const STT_URL = 'https://api.openai.com/v1/audio/transcriptions';
   const nullable = (t) => ({ type: [t, 'null'] });
 
   function textSchema_(accounts) {
@@ -51,14 +52,18 @@ const OpenAI = (() => {
   }
 
   function call_(body) {
+    return request_(URL, { contentType: 'application/json', payload: JSON.stringify(body) });
+  }
+
+  /** POST with retry 429/5xx (1s, 3s). opts = UrlFetch params (payload, contentType?). */
+  function request_(url, opts) {
     const waits = [1000, 3000];
     for (let attempt = 0; ; attempt++) {
       let code = 0; let text = '';
       try {
-        const res = UrlFetchApp.fetch(URL, {
-          method: 'post', contentType: 'application/json', muteHttpExceptions: true,
-          headers: { Authorization: 'Bearer ' + Props.get('OPENAI_API_KEY') }, payload: JSON.stringify(body),
-        });
+        const res = UrlFetchApp.fetch(url, Object.assign({
+          method: 'post', muteHttpExceptions: true, headers: { Authorization: 'Bearer ' + Props.get('OPENAI_API_KEY') },
+        }, opts));
         code = res.getResponseCode(); text = res.getContentText();
       } catch (e) { code = 599; text = 'fetch failed'; }
       if (code === 200) return JSON.parse(text);
@@ -71,18 +76,91 @@ const OpenAI = (() => {
     }
   }
 
-  /** @return {{items:Object[]}} */
-  function parseText(text, ctx) {
-    const res = call_({
-      model: ctx.model || Store.context().state.llm_model || 'gpt-4o-mini',
-      temperature: 0,
-      messages: [{ role: 'system', content: systemPrompt_(ctx) }, { role: 'user', content: String(text).slice(0, 1000) }],
-      response_format: { type: 'json_schema', json_schema: textSchema_(ctx.accounts) },
-    });
+  function content_(res) {
     const msg = res.choices && res.choices[0] && res.choices[0].message;
     if (!msg || msg.refusal || !msg.content) { const e = new Error('openai empty/refusal'); e.kind = 'openai_refusal'; throw e; }
     return JSON.parse(msg.content);
   }
+  const model_ = (ctx) => ctx.model || Store.context().state.llm_model || 'gpt-4o-mini';
 
-  return { parseText };
+  /** @return {{items:Object[]}} */
+  function parseText(text, ctx) {
+    const res = call_({
+      model: model_(ctx),
+      temperature: 0,
+      messages: [{ role: 'system', content: systemPrompt_(ctx) }, { role: 'user', content: String(text).slice(0, 1000) }],
+      response_format: { type: 'json_schema', json_schema: textSchema_(ctx.accounts) },
+    });
+    return content_(res);
+  }
+
+  function imageSchema_() {
+    const int = () => nullable('integer');
+    return {
+      name: 'document', strict: true,
+      schema: {
+        type: 'object', additionalProperties: false,
+        required: ['doc_kind', 'bank', 'payment_method_hint', 'currency', 'year_visible', 'merchant', 'total', 'items_count', 'items_summary', 'transactions'],
+        properties: {
+          doc_kind: { type: 'string', enum: ['receipt', 'bank_app_receipt', 'mutasi', 'transfer_proof', 'other'] },
+          bank: { type: ['string', 'null'], enum: ['BCA', 'BNI', 'Jago', null] },
+          payment_method_hint: { type: 'string', enum: ['cash', 'qris', 'gopay', 'shopeepay', 'debit', 'unknown'] },
+          currency: { type: 'string', description: 'ISO code of the amounts, e.g. IDR' },
+          year_visible: { type: 'boolean', description: 'true only if a year is printed on the document' },
+          merchant: { type: 'string', description: 'Store name for receipts, else empty' },
+          total: Object.assign(int(), { description: 'Receipt grand total in rupiah (integer), null if not a receipt' }),
+          items_count: { type: 'integer' },
+          items_summary: { type: 'string', description: 'Receipt items, short, comma separated, max 200 chars' },
+          transactions: {
+            type: 'array',
+            description: 'receipt: one entry (date/time/total). bank_app_receipt/transfer_proof: the transfer. mutasi: every row.',
+            items: {
+              type: 'object', additionalProperties: false,
+              required: ['day', 'month', 'year', 'time', 'amount', 'direction', 'description', 'counterparty', 'ref_no', 'pending', 'readable', 'raw'],
+              properties: {
+                day: int(), month: int(), year: Object.assign(nullable('integer'), { description: 'Only when printed. Never guess.' }),
+                time: Object.assign(nullable('string'), { description: 'HH:mm' }),
+                amount: Object.assign(int(), { description: 'Rupiah integer, null if unreadable' }),
+                direction: { type: 'string', enum: ['out', 'in'], description: 'DB/debit/keluar = out, CR/kredit/masuk = in' },
+                description: { type: 'string' }, counterparty: { type: 'string', description: 'Recipient/sender name if shown' },
+                ref_no: { type: 'string' }, pending: { type: 'boolean', description: 'Row marked PEND/pending' },
+                readable: { type: 'boolean', description: 'false if the row is cut off or the amount cannot be read' },
+                raw: { type: 'string', description: 'The row text as printed, max 80 chars' },
+              },
+            },
+          },
+        },
+      },
+    };
+  }
+
+  /** Receipt / bank screenshot / mutasi photo. blob = downloaded Telegram file (never its URL). */
+  function parseImage(blob, caption, ctx) {
+    const dataUrl = 'data:' + (blob.getContentType() || 'image/jpeg') + ';base64,' + Utilities.base64Encode(blob.getBytes());
+    const prompt = [
+      'Kamu membaca foto keuangan pribadi (Indonesia, Rupiah). Isi schema.',
+      `Hari ini ${ctx.today} (WIB). Jangan menebak tahun: isi year hanya kalau tercetak.`,
+      'doc_kind: receipt = struk belanja; bank_app_receipt = bukti transaksi dari aplikasi bank; transfer_proof = bukti transfer; mutasi = daftar mutasi rekening; other = bukan transaksi.',
+      'Semua nominal integer rupiah (Rp18.000 = 18000; IDR 32,000.00 = 32000).',
+      'payment_method_hint dari struk atau caption (QRIS, debit, GoPay, ShopeePay, tunai/cash).',
+      'Jangan tulis nomor rekening atau nomor kartu di field mana pun.',
+    ].join('\n');
+    const user = [{ type: 'image_url', image_url: { url: dataUrl } }];
+    if (caption) user.unshift({ type: 'text', text: 'Caption: ' + String(caption).slice(0, 200) });
+    const res = call_({
+      model: model_(ctx), temperature: 0,
+      messages: [{ role: 'system', content: prompt }, { role: 'user', content: user }],
+      response_format: { type: 'json_schema', json_schema: imageSchema_() },
+    });
+    return content_(res);
+  }
+
+  /** Voice note (Telegram OGG) -> text. Model from State.stt_model. */
+  function transcribe(blob, ctx) {
+    const file = blob.copyBlob().setName('voice.ogg');
+    const res = request_(STT_URL, { payload: { file, model: (ctx && ctx.model) || 'gpt-4o-mini-transcribe', language: 'id', response_format: 'json' } });
+    return res.text || '';
+  }
+
+  return { parseText, parseImage, transcribe };
 })();

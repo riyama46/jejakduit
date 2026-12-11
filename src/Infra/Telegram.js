@@ -32,5 +32,12 @@ const Telegram = (() => {
   }
   function answerCallback(id, text) { try { api('answerCallbackQuery', { callback_query_id: id, text: text || '' }); } catch (e) { /* expired query */ } }
   function typing(chatId) { try { api('sendChatAction', { chat_id: chatId, action: 'typing' }); } catch (e) { /* cosmetic */ } }
-  return { api, send, edit, answerCallback, typing };
+  /** Download a file the bot received. The file URL holds the token: it is never logged or passed on. */
+  function download(fileId) {
+    const f = api('getFile', { file_id: fileId });
+    const res = UrlFetchApp.fetch('https://api.telegram.org/file/bot' + Props.get('TELEGRAM_BOT_TOKEN') + '/' + f.file_path, { muteHttpExceptions: true });
+    if (res.getResponseCode() !== 200) { const e = new Error('telegram download ' + res.getResponseCode()); e.kind = 'telegram_file'; throw e; }
+    return res.getBlob();
+  }
+  return { api, send, edit, answerCallback, typing, download };
 })();
