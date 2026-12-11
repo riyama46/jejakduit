@@ -161,4 +161,10 @@ describe('Mutasi', () => {
     h.tap('p|P0002|0');
     expect(h.rules[0]).toMatchObject({ pattern: 'SITI CONTOH', category_id: 'income-split-refund' });
   });
+  it('SEC-1: account numbers in mutasi text are masked', () => {
+    const h = setup({ aiResult: mutasi([tline({ day: 8, month: 12, amount: 35000, description: 'TRSF KE 1234567890 TOKO' })]) });
+    h.photo('');
+    expect(JSON.stringify(h.tx)).not.toContain('1234567890');
+    expect(h.tx[0].note).toBe('TRSF KE ••890 TOKO');
+  });
 });

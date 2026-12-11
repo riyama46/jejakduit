@@ -13,6 +13,8 @@ const Mutasi = (() => {
   const BANKS = ['BCA', 'BNI', 'Jago'];
   const INCOME_CATS = ['income-split-refund', 'income-freelance', 'income-sales', 'income-others'];
   const MAX_UNREADABLE_CARDS = 3;
+  /** Account/card numbers never reach the Sheet (SEC-1): long digit runs in free text are masked. */
+  const mask_ = (s) => String(s || '').replace(/\d[\d -]{6,}\d/g, (m) => '••' + m.replace(/\D/g, '').slice(-3));
 
   /** Day/month(/year) of a line -> 'YYYY-MM-DD' or null when unclear. Year only when printed. */
   function dateOf(t, yearVisible, msgDate) {
@@ -54,10 +56,10 @@ const Mutasi = (() => {
       info.total++;
       if (mode === 'mutasi' && t.pending) { info.skipped++; return; }
       const date = dateOf(t, doc.year_visible, msgDate);
-      if (!t.readable || !Number.isInteger(t.amount) || t.amount <= 0 || !date) { info.unreadable++; unreadable.push(t.raw || t.description); return; }
+      if (!t.readable || !Number.isInteger(t.amount) || t.amount <= 0 || !date) { info.unreadable++; unreadable.push(mask_(t.raw || t.description)); return; }
       if (!info.from || date < info.from) info.from = date;
       if (!info.to || date > info.to) info.to = date;
-      const line = { direction: t.direction, amount: t.amount, txn_date: date, txn_time: t.time || '', description: t.description, counterparty: t.counterparty, ref_no: t.ref_no || '' };
+      const line = { direction: t.direction, amount: t.amount, txn_date: date, txn_time: t.time || '', description: mask_(t.description), counterparty: mask_(t.counterparty), ref_no: t.ref_no || '' };
       const c = CLS().fromMutasiLine(line, cctx);
       const row = Object.assign(c.row, { inbox_update_id: base.inbox_update_id, raw_input: base.raw_input || c.row.raw_input });
       if (mode === 'photo') Object.assign(row, { source: 'photo', confidence: 0.85 });
