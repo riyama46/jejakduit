@@ -27,3 +27,16 @@ describe('Apps Script bundle', () => {
     expect(h.sent[0].text).toBe('Dicatat: − Rp18.000 Kopi · BCA · Food');
   });
 });
+
+describe('dist/JejakDuit.gs', () => {
+  it('is up to date with src/ (run `npm run bundle`)', async () => {
+    const { build } = await import('../scripts/bundle.mjs');
+    expect(fs.readFileSync(path.join(__dirname, '../dist/JejakDuit.gs'), 'utf8')).toBe(build());
+  });
+  it('runs as a single Apps Script file', () => {
+    const ctx = { console };
+    vm.createContext(ctx);
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '../dist/JejakDuit.gs'), 'utf8') + '\n;globalThis.__ok = typeof doPost === "function" && typeof setup === "function" && typeof Router === "object";', ctx);
+    expect(ctx.__ok).toBe(true);
+  });
+});

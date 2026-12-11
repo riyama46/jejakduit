@@ -7,7 +7,8 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "push": "clasp push",
-    "pull": "clasp pull"
+    "pull": "clasp pull",
+    "bundle": "node scripts/bundle.mjs"
   },
   "devDependencies": {
     "@google/clasp": "^2.4.2",

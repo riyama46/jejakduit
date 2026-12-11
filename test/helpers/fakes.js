@@ -11,6 +11,8 @@ function makeDeps({ rows = [], rules = [], state = {}, aiResult = null, aiError 
   const counters = {};
   let nextT = tx.length + 1;
   const aiCalls = [];
+  const voided = {};
+  const cards = {};
   const store = {
     context: () => ({
       categories, rules, accounts: ['Cash', 'BCA', 'BNI', 'Jago', 'Koperasi SSR', 'Investment'],
@@ -25,6 +27,11 @@ function makeDeps({ rows = [], rules = [], state = {}, aiResult = null, aiError 
     resolvePending: (id, answer) => Object.assign(pending.find((p) => p.id === id), { status: 'resolved', answer }),
     logError: (where, kind, message) => errors.push({ where, kind, message }),
     bumpCounter: (k) => { counters[k] = String(Number(counters[k] || 0) + 1); },
+    upsertRule: (r) => { const i = rules.findIndex((x) => x.pattern === r.pattern); if (i >= 0) Object.assign(rules[i], r); else rules.push(Object.assign({}, r)); },
+    markVoided: (id) => { voided[id] = true; },
+    canRestore: (id) => !!voided[id],
+    rememberCard: (mid, ids) => { cards[mid] = ids; },
+    cardIds: (mid) => cards[mid] || null,
   };
   let mid = 100;
   const tg = {
@@ -36,7 +43,7 @@ function makeDeps({ rows = [], rules = [], state = {}, aiResult = null, aiError 
   const ai = {
     parseText: (text, ctx) => { aiCalls.push({ text, ctx }); if (aiError) throw aiError; return aiResult; },
   };
-  return { deps: { store, tg, ai, now: () => new Date(now) }, tx, pending, sent, edits, answers, errors, aiCalls, counters };
+  return { deps: { store, tg, ai, now: () => new Date(now) }, rules, voided, tx, pending, sent, edits, answers, errors, aiCalls, counters };
 }
 
 // 2026-12-11 20:00 WIB

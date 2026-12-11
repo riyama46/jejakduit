@@ -6,6 +6,9 @@ const Router = (() => {
   const MSG = () => (typeof Messages !== 'undefined' ? Messages : require('./Messages.js').Messages);
   const TE = () => (typeof TextEntry !== 'undefined' ? TextEntry : require('./Flows/TextEntry.js').TextEntry);
   const CMD = () => (typeof Commands !== 'undefined' ? Commands : require('./Flows/Commands.js').Commands);
+  const CL = () => (typeof CategoryLearn !== 'undefined' ? CategoryLearn : require('./Flows/CategoryLearn.js').CategoryLearn);
+  const AC = () => (typeof AccountChange !== 'undefined' ? AccountChange : require('./Flows/AccountChange.js').AccountChange);
+  const UN = () => (typeof Undo !== 'undefined' ? Undo : require('./Flows/Undo.js').Undo);
   const D = () => (typeof DateWib !== 'undefined' ? DateWib : require('./Core/DateWib.js').DateWib);
 
   function kindOf_(m) {
@@ -52,13 +55,19 @@ const Router = (() => {
 
   function callback_(cq, deps) {
     const parts = String(cq.data || '').split('|');
-    const cb = { chat_id: cq.message.chat.id, message_id: cq.message.message_id, callback_id: cq.id };
-    if (parts[0] === 'p') {
+    const cb = {
+      chat_id: cq.message.chat.id, message_id: cq.message.message_id, callback_id: cq.id,
+      keyboard: cq.message.reply_markup && cq.message.reply_markup.inline_keyboard,
+    };
+    const op = parts[0];
+    let handled = false;
+    if (op === 'p') {
       const pending = deps.store.getPending(parts[1]);
-      if (!pending || !TE().answer(pending, Number(parts[2]), cb, deps)) deps.tg.answerCallback(cq.id, MSG().buttonExpired());
-      return 'done';
-    }
-    deps.tg.answerCallback(cq.id, MSG().notYet()); // c| a| u| land with CategoryLearn / AccountPicker / Undo
+      handled = !!pending && TE().answer(pending, Number(parts[2]), cb, deps);
+    } else if (op === 'c' || op === 'cg' || op === 'cs') handled = CL().handle(parts, cb, deps);
+    else if (op === 'a' || op === 'as' || op === 'x') handled = AC().handle(parts, cb, deps);
+    else if (op === 'u' || op === 'ur') handled = UN().handle(parts, cb, deps);
+    if (!handled) deps.tg.answerCallback(cq.id, MSG().buttonExpired());
     return 'done';
   }
 

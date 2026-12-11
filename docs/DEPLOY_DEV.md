@@ -1,21 +1,24 @@
-# Deploy ke Sheet Dev (sekali, ±15 menit)
+# Deploy ke Sheet Dev — 5 langkah, tanpa install apa pun
 
-Sheet Dev: **JejakDuit - Dev** (salinan "AI Expense Logger - Ledger"). Jangan pakai Sheet produksi sampai cutover (TECH_SPEC §6).
+Sheet Dev: **JejakDuit - Dev** (salinan "AI Expense Logger - Ledger"). Sheet produksi tidak disentuh sampai cutover.
 
-1. **Bot dev**: BotFather → `/newbot` → simpan token. (Bot n8n lama jangan disentuh.)
-2. **Chat id**: kirim pesan apa saja ke bot baru, lalu buka `https://api.telegram.org/bot<TOKEN>/getUpdates` → `message.chat.id`.
-3. **Script**: buka Sheet Dev → Extensions → Apps Script. Project Settings → salin *Script ID*.
-4. **clasp** (di laptop, Node 20+):
-   ```
-   git clone https://github.com/riyama46/jejakduit && cd jejakduit
-   npm install
-   npx clasp login
-   cp .clasp.json.example .clasp.json   # isi scriptId
-   npx clasp push -f
-   ```
-5. **Script Properties** (Project Settings → Script Properties): `TELEGRAM_BOT_TOKEN`, `OPENAI_API_KEY`, `WEBHOOK_KEY` (acak 32 karakter), `ALLOWED_CHAT_ID`.
-6. **Deploy** → New deployment → Web app → Execute as **Me**, access **Anyone** → Deploy, izinkan akses.
-7. Di editor, jalankan **`setup`** sekali. Cek log `getWebhookInfo` (catat perilakunya di DEC-002).
-8. Uji: kirim `/start`, lalu `kopi 18rb`, `parkir 5rb, makan siang 30rb bni`, `potong rambut 59`. Bisa juga jalankan `devSimulate` dari editor.
+1. **Bikin bot dev.** Buka [BotFather](https://t.me/BotFather) → `/newbot` → simpan token. Lalu buka bot barumu dan kirim pesan apa saja (misal "halo").
+2. **Tempel kode.** Buka [Sheet Dev](https://docs.google.com/spreadsheets/d/10AfoYa-Ynb1qNmNTRduuLkB7PwPUXR9I2q7xCYYQIAI/edit) → menu **Extensions → Apps Script**. Buka [dist/JejakDuit.gs](https://github.com/riyama46/jejakduit/blob/main/dist/JejakDuit.gs) → tombol **Copy raw file** → di editor hapus isi `Code.gs`, tempel, **Save**.
+3. **Isi 2 rahasia.** Di editor: ikon gear **Project Settings → Script Properties → Add script property**:
+   - `TELEGRAM_BOT_TOKEN` = token dari langkah 1
+   - `OPENAI_API_KEY` = dari [OpenAI API keys](https://platform.openai.com/api-keys)
+4. **Deploy.** **Deploy → New deployment** → ikon gear → **Web app** → Execute as **Me**, Who has access **Anyone** → **Deploy** → izinkan akses (Advanced → Go to project → Allow).
+5. **Jalankan setup.** Di editor pilih fungsi **`setup`** → **Run**. Selesai kalau bot mengirim pesan bantuan di Telegram.
 
-Update kode berikutnya: `npx clasp push` → Deploy → Manage deployments → edit deployment yang sama → New version (URL tetap).
+`setup()` otomatis: bikin WEBHOOK_KEY, mendeteksi chat id kamu, menambah tab Rules/Pending/ErrorLog dan kolom X–AC, key State baru, kategori baru, webhook, dan menu perintah.
+
+**Coba:** `kopi 18rb`, `parkir 5rb, makan siang 30rb bni`, `potong rambut 59`, lalu tombol Kategori/Akun/Undo, `/last`, `/undo`.
+
+**Kalau error:**
+- "Kirim satu pesan apa saja ke bot baru" → kirim pesan ke bot, Run `setup` lagi.
+- "URL Web App terbaca /dev" → Deploy → Manage deployments → salin URL Web app (…/exec) → Script Property `WEBAPP_URL` → Run `setup` lagi.
+- Bot diam → lihat tab **ErrorLog** di Sheet Dev.
+
+**Update kode nanti:** tempel ulang `dist/JejakDuit.gs` → Deploy → Manage deployments → ✏️ → Version: **New version** → Deploy (URL tetap, tidak perlu setup lagi).
+
+Untuk developer (opsional): `npm install`, `npm test`, `npm run bundle`; atau pakai clasp (`.clasp.json.example`, rootDir `src`).

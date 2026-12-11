@@ -80,7 +80,24 @@ const Store = (() => {
     Lock.withLock(() => Sheets.updateBy('Inbox', 'update_id', updateId, { status, error: error || '', processed_at: DateWib.iso(new Date()) }));
   }
 
+  function upsertRule(r) {
+    Lock.withLock(() => {
+      const patch = { match: r.match, category_id: r.category_id, nature: r.nature, source: r.source, updated_at: r.now };
+      if (!Sheets.updateBy('Rules', 'pattern', r.pattern, patch)) {
+        Sheets.append('Rules', [Object.assign({ pattern: r.pattern, type_override: '', hits: 0, created_at: r.now }, patch)]);
+      }
+    });
+  }
+
+  // Undo window (10 min) and card composition (6 h) live in CacheService.
+  const cache_ = () => CacheService.getScriptCache();
+  function markVoided(id) { cache_().put('void_' + id, '1', 600); }
+  function canRestore(id) { return !!cache_().get('void_' + id); }
+  function rememberCard(mid, ids) { cache_().put('card_' + mid, ids.join(','), 21600); }
+  function cardIds(mid) { const v = cache_().get('card_' + mid); return v ? v.split(',') : null; }
+
   return {
+    upsertRule, markVoided, canRestore, rememberCard, cardIds,
     context, setState, bumpCounter, transactionsSince, getTransaction, appendTransactions, updateTransaction,
     addPending, getPending, setPendingMessage, resolvePending, logError, inboxSeen, inboxStart, inboxFinish,
   };

@@ -27,26 +27,74 @@ const Messages = (() => {
     return parts.join(' · ') + (truthy_(row.verified) ? ' ✓' : '');
   }
 
+  const isVoid_ = (r) => r.status === 'void';
   function rowButtons_(rows) {
     if (rows.length === 1) {
       const id = rows[0].id;
+      if (isVoid_(rows[0])) return [[{ text: 'Balikin', callback_data: `ur|${id}` }]];
       return [[{ text: 'Ganti kategori', callback_data: `c|${id}` }, { text: 'Ganti akun', callback_data: `a|${id}` }, { text: 'Undo', callback_data: `u|${id}` }]];
     }
     if (rows.length > 3) return [];
-    return rows.map((r, i) => [
-      { text: `Kategori #${i + 1}`, callback_data: `c|${r.id}` },
-      { text: `Akun #${i + 1}`, callback_data: `a|${r.id}` },
-      { text: `Undo #${i + 1}`, callback_data: `u|${r.id}` },
-    ]);
+    return rows.map((r, i) => (isVoid_(r)
+      ? [{ text: `Balikin #${i + 1}`, callback_data: `ur|${r.id}` }]
+      : [
+        { text: `Kategori #${i + 1}`, callback_data: `c|${r.id}` },
+        { text: `Akun #${i + 1}`, callback_data: `a|${r.id}` },
+        { text: `Undo #${i + 1}`, callback_data: `u|${r.id}` },
+      ]));
   }
 
-  /** ConfirmCard for newly written rows. */
-  function confirmCard(rows, opts) {
-    const lines = rows.map((r) => line(r, opts));
-    const text = rows.length === 1 ? `Dicatat: ${lines[0]}` : `Dicatat ${rows.length} transaksi:\n${lines.join('\n')}`;
+  /** Line for a voided row: struck through + "Dibatalkan" (DESIGN_SPEC Undo). */
+  function cardLine_(r, opts) {
+    const l = line(r, opts);
+    return isVoid_(r) ? `<s>${l}</s> · Dibatalkan` : l;
+  }
+
+  /** ConfirmCard for newly written rows (also rebuilt after Kategori/Akun/Undo). note = extra last line. */
+  function confirmCard(rows, opts, note) {
+    const lines = rows.map((r) => cardLine_(r, opts));
+    let text = rows.length === 1 ? `Dicatat: ${lines[0]}` : `Dicatat ${rows.length} transaksi:\n${lines.join('\n')}`;
+    if (note) text += `\n${note}`;
     const kb = rowButtons_(rows);
     return kb.length ? { text, keyboard: kb } : { text };
   }
+
+  /** CategoryPicker step 1: groups. */
+  function categoryGroups(row, groups, opts) {
+    const btns = groups.map((g) => ({ text: g, callback_data: `cg|${row.id}|${g}` }));
+    const kb = [];
+    for (let i = 0; i < btns.length; i += 2) kb.push(btns.slice(i, i + 2));
+    kb.push([{ text: 'Batal', callback_data: `x|${row.id}` }]);
+    return { text: `Ganti kategori:\n${line(row, opts)}\nPilih grup:`, keyboard: kb };
+  }
+  /** CategoryPicker step 2: active categories of a group, 2 columns. */
+  function categoryList(row, group, cats, opts) {
+    const btns = cats.map((c) => ({ text: c.name.slice(0, 20), callback_data: `cs|${row.id}|${c.id}` }));
+    const kb = [];
+    for (let i = 0; i < btns.length; i += 2) kb.push(btns.slice(i, i + 2));
+    kb.push([{ text: '← Grup', callback_data: `c|${row.id}` }, { text: 'Batal', callback_data: `x|${row.id}` }]);
+    return { text: `Ganti kategori:\n${line(row, opts)}\n${fmt_().esc(group)}:`, keyboard: kb };
+  }
+  /** AccountPicker. */
+  function accountList(row, accounts, opts) {
+    const btns = accounts.map((a) => ({ text: a, callback_data: `as|${row.id}|${a}` }));
+    const kb = [];
+    for (let i = 0; i < btns.length; i += 3) kb.push(btns.slice(i, i + 3));
+    kb.push([{ text: 'Batal', callback_data: `x|${row.id}` }]);
+    return { text: `Ganti akun:\n${line(row, opts)}`, keyboard: kb };
+  }
+  /** "Oke, Kopi Contoh → Food. Lain kali otomatis." */
+  const ruleLearned = (merchant, categoryName) => `Oke, ${fmt_().esc(merchant)} → ${fmt_().esc(categoryName)}. Lain kali otomatis.`;
+
+  /** /last: n rows with Undo per row. */
+  function lastList(rows, opts) {
+    if (!rows.length) return { text: 'Belum ada transaksi.' };
+    return {
+      text: `${rows.length} transaksi terakhir:\n` + rows.map((r, i) => `${i + 1}. ${cardLine_(r, opts)}`).join('\n'),
+      keyboard: [rows.map((r, i) => ({ text: `Undo #${i + 1}`, callback_data: `u|${r.id}` }))].filter((x) => x.length),
+    };
+  }
+  const nothingToUndo = () => ({ text: 'Nggak ada transaksi dari 24 jam terakhir yang bisa di-Undo.' });
 
   /** ConfirmCard when the entry merged into an existing row (e.g. from email). */
   function mergedCard(row, opts) {
@@ -117,6 +165,7 @@ const Messages = (() => {
   return {
     line, confirmCard, mergedCard, amountSuspicious, possibleDuplicate, help, start, noAmount, llmFailed, quotaReached,
     editIgnored, sheetBusy, tooManyItems, dateUnclear, unknownCommand, buttonExpired, alreadyProcessed, notYet, cancelled, mediaNotYet, setupChecks,
+    categoryGroups, categoryList, accountList, ruleLearned, lastList, nothingToUndo,
   };
 })();
 

@@ -14,11 +14,31 @@ const SETUP_STATE = {
 };
 
 function setup() {
-  const missing = Props.missing();
-  if (missing.length) throw new Error('Isi Script Properties dulu: ' + missing.join(', '));
+  const need = ['TELEGRAM_BOT_TOKEN', 'OPENAI_API_KEY'].filter((k) => !Props.get(k));
+  if (need.length) throw new Error('Isi Script Properties dulu (Project Settings > Script Properties): ' + need.join(', '));
+  if (!Props.get('WEBHOOK_KEY')) Props.set('WEBHOOK_KEY', Utilities.getUuid().replace(/-/g, ''));
+  if (!Props.get('ALLOWED_CHAT_ID')) Props.set('ALLOWED_CHAT_ID', detectChatId_());
   setupSheet_();
   setupWebhook_();
-  console.log('setup selesai');
+  Telegram.send(Number(Props.get('ALLOWED_CHAT_ID')), Messages.help());
+  console.log('setup selesai. Cek Telegram: bot sudah kirim pesan bantuan.');
+}
+
+/** ALLOWED_CHAT_ID from the private chat that last messaged the bot (needs webhook off). */
+function detectChatId_() {
+  Telegram.api('deleteWebhook', { drop_pending_updates: false });
+  const updates = Telegram.api('getUpdates', { limit: 100 });
+  const ids = {};
+  updates.forEach((u) => {
+    const m = u.message || u.edited_message;
+    if (m && m.chat && m.chat.type === 'private') ids[m.chat.id] = true;
+  });
+  const list = Object.keys(ids);
+  if (list.length !== 1) {
+    throw new Error(list.length ? 'Ada beberapa chat ke bot ini. Isi ALLOWED_CHAT_ID manual di Script Properties.'
+      : 'Kirim satu pesan apa saja ke bot baru di Telegram, lalu jalankan setup lagi.');
+  }
+  return list[0];
 }
 
 /** Sheet part only (safe to run before the bot exists). */
@@ -61,8 +81,9 @@ function setupSheet_() {
 }
 
 function setupWebhook_() {
-  const url = ScriptApp.getService().getUrl();
+  const url = Props.get('WEBAPP_URL') || ScriptApp.getService().getUrl();
   if (!url) throw new Error('Deploy dulu sebagai Web App (Deploy > New deployment > Web app).');
+  if (/\/dev$/.test(url)) throw new Error('URL Web App terbaca /dev. Salin URL Web app (berakhiran /exec) dari Deploy > Manage deployments ke Script Property WEBAPP_URL, lalu jalankan setup lagi.');
   Telegram.api('setWebhook', {
     url: url + '?k=' + Props.get('WEBHOOK_KEY'),
     allowed_updates: ['message', 'edited_message', 'callback_query'], max_connections: 1, drop_pending_updates: true,
@@ -78,4 +99,5 @@ function setupWebhook_() {
   ] });
   const info = Telegram.api('getWebhookInfo', {});
   console.log('getWebhookInfo', JSON.stringify(Object.assign({}, info, { url: '[hidden]' })));
+  if (info.last_error_message) console.warn('Webhook error dari Telegram: ' + info.last_error_message);
 }
