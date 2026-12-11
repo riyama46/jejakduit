@@ -1,0 +1,11 @@
+| | Hello BUDI CONTOH,
+You just made a transaction through myBCA.
+Here are the details of your transaction :
+
+| Status | : | Successful |
+| Transaction Date | : | 11 Dec 2026 18:40:37 |
+| Transaction Type | : | QRIS Payment |
+| Payment to | : | KOPI CONTOH 49 |
+| Merchant PAN | : | 9360000000000000001 |
+| Total Payment | : | IDR 14,500.00 |
+| Reference No. | : | REFQRIS0002 |

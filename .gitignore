@@ -1,0 +1,5 @@
+node_modules/
+.clasprc.json
+.env
+coverage/
+.taste-skill/

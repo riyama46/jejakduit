@@ -1,0 +1,18 @@
+# JejakDuit
+
+Bot Telegram pencatat keuangan pribadi Pal. Google Apps Script (V8) bound ke Sheet, deploy via clasp, unit test Core via vitest.
+
+## Specs (source of truth)
+- Current: docs/specs/ (check each file's `version` and `status: current`)
+- Active change: none
+  → Implement ONLY what the active change describes. Where it conflicts with docs/specs, the change wins.
+- docs/changes/archive/ is history only — never use it as requirements.
+- Versions: PATCH = fix/tidy (builder directly) · MINOR = something new · MAJOR = direction/structure change. MINOR/MAJOR are planned as a CHANGE.md first.
+
+## Working rules
+- Behaviour: docs/specs/APP_FLOW.md (follow flows exactly). Bot text: docs/specs/DESIGN_SPEC.md. Structure/schema/don't-list: docs/specs/TECH_SPEC.md §3, §4, §9.
+- `src/Core/` is pure JS (no SpreadsheetApp/UrlFetchApp/GmailApp); each file ends with `if (typeof module !== 'undefined') module.exports = {...}`. Cross-Core deps resolve lazily (`typeof X !== 'undefined' ? X : require(...)`).
+- All user-facing strings live in `src/Messages.js`. Money = integer rupiah. Time = WIB via `DateWib`.
+- Test first for Core: `npm test`.
+- Use the Dev Sheet ("JejakDuit - Dev") until cutover. Never touch the old n8n bot/workflows.
+- Never commit secrets or `.clasp.json` credentials; Script Properties hold TELEGRAM_BOT_TOKEN, OPENAI_API_KEY, WEBHOOK_KEY, ALLOWED_CHAT_ID.
