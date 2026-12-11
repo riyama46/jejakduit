@@ -123,6 +123,159 @@ const Categorize = (() => {
   return { categorize };
 })();
 
+// ===== src/Core/Classify.js =====
+/**
+ * Classify: turn parsed bank data (email, mutasi line, receipt) into Transactions rows.
+ * Owner detection (SelfTransfer), ATM, e-wallet, salary, incoming from others (SplitRefund).
+ * Pure module: no Google APIs. Account/card numbers never enter a row.
+ */
+const Classify = (() => {
+  const CAT = () => (typeof Categorize !== 'undefined' ? Categorize : require('./Categorize.js').Categorize);
+  const EWALLET = /\b(GOPAY|SHOPEEPAY|OVO|DANA|LINKAJA)\b/i;
+  const EWALLET_NAME = { GOPAY: 'GoPay', SHOPEEPAY: 'ShopeePay', OVO: 'OVO', DANA: 'DANA', LINKAJA: 'LinkAja' };
+  const ATM = /\b(tarik tunai|tartun|atm|cash withdrawal|penarikan tunai)\b/i;
+
+  /** Every Transactions column with its empty value (TECH_SPEC §4). */
+  function blankRow() {
+    return {
+      inbox_update_id: '', batch_id: '', created_at: '', txn_date: '', txn_time: '', type: 'expense', amount: 0,
+      account: '', to_account: '', category_id: '', nature: '', merchant: '', note: '', items: 0, receipt_total: '',
+      irregular: false, source: '', recurring_id: '', raw_input: '', tg_file_id: '', confidence: 1, status: 'ok',
+      ref_no: '', verified: false, verified_at: '', verified_by: '', flag: '', email_msg_id: '',
+    };
+  }
+
+  /** State.owner_name_patterns (JSON array of regex strings) -> array. */
+  function ownerPatterns(stateValue) {
+    try { const a = JSON.parse(stateValue || '[]'); return Array.isArray(a) ? a.filter(Boolean).map(String) : []; } catch (e) { return []; }
+  }
+
+  /** True when name fully matches one of Pal's name patterns (case-insensitive, bank masking allowed by the pattern). */
+  function isOwner(name, patterns) {
+    const n = String(name || '').replace(/\s+/g, ' ').trim();
+    if (!n) return false;
+    return (patterns || []).some((p) => {
+      try { return new RegExp('^(?:' + p + ')$', 'i').test(n); } catch (e) { return false; }
+    });
+  }
+
+  /** True when the pattern matches anywhere in a longer text (mutasi descriptions). */
+  function mentionsOwner(text, patterns) {
+    const t = String(text || '').replace(/\s+/g, ' ');
+    return (patterns || []).some((p) => {
+      try { return new RegExp('(?:^|[^A-Z])(?:' + p + ')(?:$|[^A-Z])', 'i').test(t); } catch (e) { return false; }
+    });
+  }
+
+  /** Bank text -> account name ('BCA' | 'BNI' | 'Jago' | ''). */
+  function bankAccount(text) {
+    const t = String(text || '').toUpperCase();
+    if (/\bJAGO\b/.test(t)) return 'Jago';
+    if (/\bBNI\b|NEGARA INDONESIA/.test(t)) return 'BNI';
+    if (/\bBCA\b|CENTRAL ASIA/.test(t)) return 'BCA';
+    return '';
+  }
+
+  /** Destination of a transfer to Pal's own account; '' when unclear (same bank, unknown bank). */
+  function selfTarget(bankText, fromAccount) {
+    const acc = bankAccount(bankText);
+    return acc && acc !== fromAccount ? acc : '';
+  }
+
+  function ewalletName(text) {
+    const m = String(text || '').match(EWALLET);
+    return m ? EWALLET_NAME[m[1].toUpperCase()] : '';
+  }
+
+  function categorize_(text, merchant, type, ctx) {
+    return CAT().categorize({ text, merchant, type }, { categories: ctx.categories, rules: ctx.rules, locationWords: ctx.locationWords });
+  }
+  function withCategory_(row, cat) {
+    row.category_id = cat.category_id; row.nature = cat.nature; row.flag = cat.flag || '';
+    if (cat.type_override === 'income' || cat.type_override === 'expense') row.type = cat.type_override;
+    if (cat.type_override === 'transfer') row.category_id = '';
+    return row;
+  }
+  function natureOf_(id, ctx) { const c = (ctx.categories || []).find((x) => x.id === id); return (c && c.default_nature) || ''; }
+
+  /**
+   * Parsed email (EmailParse ok result) -> rows.
+   * ctx = {categories, rules, locationWords, ownerPatterns, nowIso, msgId, subject}
+   * @return {{rows:Object[], ask:null|{kind:'self_transfer_target', row:Object}}}
+   *   rows = rows to settle (main first, then fee); when ask is set the main row is held in Pending instead.
+   */
+  function fromEmail(p, ctx) {
+    const base = Object.assign(blankRow(), {
+      batch_id: 'E' + ctx.msgId, created_at: ctx.nowIso, txn_date: p.txn_date, txn_time: p.txn_time, amount: p.amount,
+      account: p.bank, source: 'email', raw_input: ('email:' + (ctx.subject || '')).slice(0, 500), confidence: 1,
+      ref_no: p.ref_no, verified: true, verified_at: ctx.nowIso, verified_by: 'email', email_msg_id: ctx.msgId, merchant: p.merchant,
+    });
+    let main = base;
+    let ask = null;
+    if (p.kind === 'va' && p.ewallet) {
+      const name = ewalletName(p.company) || 'e-wallet';
+      main = Object.assign(base, { note: 'Top up ' + name, category_id: 'e-wallet-top-up', nature: natureOf_('e-wallet-top-up', ctx) });
+    } else if (p.kind === 'transfer' && isOwner(p.counterparty, ctx.ownerPatterns)) {
+      const to = selfTarget(p.counterparty_bank, p.bank);
+      main = Object.assign(base, { type: 'transfer', to_account: to, merchant: '', note: 'Transfer ke rekening sendiri' });
+      if (!to) ask = { kind: 'self_transfer_target', row: main };
+    } else {
+      const note = p.kind === 'transfer' ? ['Transfer ke ' + p.counterparty, p.remarks].filter(Boolean).join(' · ') : '';
+      withCategory_(Object.assign(base, { note }), categorize_([p.remarks, p.merchant].filter(Boolean).join(' '), p.merchant, 'expense', ctx));
+    }
+    const rows = ask ? [] : [main];
+    if (p.fee > 0) {
+      rows.push(Object.assign({}, base, {
+        type: 'expense', to_account: '', amount: p.fee, merchant: '', note: 'Biaya transfer', category_id: 'bank-fee',
+        nature: natureOf_('bank-fee', ctx), flag: '', ref_no: p.ref_no + '-FEE',
+      }));
+    }
+    return { rows, ask };
+  }
+
+  /**
+   * One mutasi line -> row (+ question).
+   * line = {direction:'in'|'out', amount, txn_date, txn_time, description, counterparty, ref_no}
+   * ctx as fromEmail plus {account, batchId, nowIso, fileId}
+   * @return {{row:Object, ask:null|'self_transfer_target'|'self_transfer_source'|'income_type'}}
+   */
+  function fromMutasiLine(line, ctx) {
+    const acc = ctx.account;
+    const text = [line.description, line.counterparty].filter(Boolean).join(' ');
+    const row = Object.assign(blankRow(), {
+      batch_id: ctx.batchId, created_at: ctx.nowIso, txn_date: line.txn_date, txn_time: line.txn_time || '', amount: line.amount,
+      account: acc, source: 'statement', raw_input: String(line.description || '').slice(0, 500), tg_file_id: ctx.fileId || '',
+      confidence: 0.9, ref_no: line.ref_no || '', merchant: line.counterparty || '', note: line.description || '',
+      type: line.direction === 'in' ? 'income' : 'expense',
+    });
+    const owner = isOwner(line.counterparty, ctx.ownerPatterns) || mentionsOwner(text, ctx.ownerPatterns);
+    if (line.direction === 'out') {
+      if (ATM.test(text)) return { row: Object.assign(row, { type: 'transfer', to_account: 'Cash', merchant: '', note: 'Tarik tunai' }), ask: null };
+      if (owner && !ewalletName(text)) {
+        const to = selfTarget(text, acc);
+        Object.assign(row, { type: 'transfer', to_account: to, merchant: '', note: 'Transfer ke rekening sendiri' });
+        return { row, ask: to ? null : 'self_transfer_target' };
+      }
+      return { row: withCategory_(row, categorize_(text, line.counterparty, 'expense', ctx)), ask: null };
+    }
+    // incoming
+    if (owner && ewalletName(text)) {
+      return { row: Object.assign(row, { category_id: 'income-ewallet-withdraw', note: 'Tarik saldo ' + ewalletName(text) }), ask: null };
+    }
+    if (owner) {
+      const from = selfTarget(text, acc);
+      Object.assign(row, { type: 'transfer', account: from, to_account: acc, merchant: '', note: 'Transfer dari rekening sendiri' });
+      return { row, ask: from ? null : 'self_transfer_source' };
+    }
+    const cat = categorize_(text, line.counterparty, 'income', ctx);
+    if (cat.category_id === 'income-salary') return { row: withCategory_(row, cat), ask: null };
+    if (cat.source === 'rule') return { row: withCategory_(row, cat), ask: null };
+    return { row: Object.assign(row, { category_id: 'income-others', flag: 'ask_income' }), ask: 'income_type' };
+  }
+
+  return { blankRow, ownerPatterns, isOwner, mentionsOwner, bankAccount, selfTarget, ewalletName, fromEmail, fromMutasiLine };
+})();
+
 // ===== src/Core/DateWib.js =====
 /**
  * DateWib: all date math in Asia/Jakarta (UTC+7, no DST). Pure module.
@@ -577,6 +730,7 @@ const AccountChange = (() => {
  */
 const Cards = (() => {
   const MSG = () => (typeof Messages !== 'undefined' ? Messages : require('../Messages.js').Messages);
+  const EMAIL = '@email';
   const D = () => (typeof DateWib !== 'undefined' ? DateWib : require('../Core/DateWib.js').DateWib);
 
   /** T-ids referenced by an inline keyboard, in order, unique. */
@@ -598,19 +752,35 @@ const Cards = (() => {
   /** Before showing a picker on this message, remember which rows the card holds. */
   function remember(cb, deps) {
     const ids = idsFromKeyboard(cb.keyboard);
-    if (ids.length > 1 && !deps.store.cardIds(cb.message_id)) deps.store.rememberCard(cb.message_id, ids);
+    if (deps.store.cardIds(cb.message_id)) return;
+    const email = (cb.keyboard || []).some((r) => r.some((b) => /^m\|/.test(String(b.callback_data || ''))));
+    if (email) deps.store.rememberCard(cb.message_id, [EMAIL].concat(ids));
+    else if (ids.length > 1) deps.store.rememberCard(cb.message_id, ids);
   }
 
   /** Edit the message back to the ConfirmCard of its rows. */
   function restore(cb, fallbackId, deps, note) {
-    const ids = deps.store.cardIds(cb.message_id) || idsFromKeyboard(cb.keyboard);
+    const stored = deps.store.cardIds(cb.message_id);
+    const email = !!stored && stored[0] === EMAIL;
+    const ids = stored ? stored.filter((x) => x !== EMAIL) : idsFromKeyboard(cb.keyboard);
     const list = ids.length ? ids : [fallbackId];
     if (list.indexOf(fallbackId) < 0) list.push(fallbackId);
     const rows = list.map((id) => deps.store.getTransaction(id)).filter(Boolean);
-    deps.tg.edit(cb.chat_id, cb.message_id, MSG().confirmCard(rows, opts(deps.store.context(), deps), note));
+    const o = opts(deps.store.context(), deps);
+    deps.tg.edit(cb.chat_id, cb.message_id, email ? MSG().emailBatchCard(rows, o, note) : MSG().confirmCard(rows, o, note));
   }
 
-  return { idsFromKeyboard, opts, remember, restore };
+  /** [Ubah #n] on an EmailBatchCard: show the row menu on the same message. */
+  function menu(parts, cb, deps) {
+    const row = deps.store.getTransaction(parts[1]);
+    if (!row || row.status !== 'ok') { deps.tg.answerCallback(cb.callback_id, MSG().buttonExpired()); return true; }
+    remember(cb, deps);
+    deps.tg.edit(cb.chat_id, cb.message_id, MSG().rowMenu(row, opts(deps.store.context(), deps)));
+    deps.tg.answerCallback(cb.callback_id, '');
+    return true;
+  }
+
+  return { idsFromKeyboard, opts, remember, restore, menu };
 })();
 
 // ===== src/Flows/CategoryLearn.js =====
@@ -701,6 +871,189 @@ const Commands = (() => {
   return { handle };
 })();
 
+// ===== src/Flows/EmailIngest.js =====
+/**
+ * Flow EmailIngest (APP_FLOW): job pollBankEmails every 15 min. No AI (DEC-004).
+ * deps = {store, tg, gmail, now, props:{allowedChatId}}; gmail = {fetch() -> [{id, from, subject, body}], mark(id, 'processed'|'unparsed')}.
+ */
+const EmailIngest = (() => {
+  const EP = () => (typeof EmailParse !== 'undefined' ? EmailParse : require('../Core/EmailParse.js').EmailParse);
+  const CLS = () => (typeof Classify !== 'undefined' ? Classify : require('../Core/Classify.js').Classify);
+  const LG = () => (typeof Ledger !== 'undefined' ? Ledger : require('./Ledger.js').Ledger);
+  const ST = () => (typeof SelfTransfer !== 'undefined' ? SelfTransfer : require('./SelfTransfer.js').SelfTransfer);
+  const MSG = () => (typeof Messages !== 'undefined' ? Messages : require('../Messages.js').Messages);
+  const D = () => (typeof DateWib !== 'undefined' ? DateWib : require('../Core/DateWib.js').DateWib);
+  const SILENT = { disable_notification: true };
+
+  /** @return {{written:number, merged:number, asked:number, unparsed:number, skipped:number, error?:string}} */
+  function run(deps) {
+    const out = { written: 0, merged: 0, asked: 0, unparsed: 0, skipped: 0 };
+    let msgs;
+    try { msgs = deps.gmail.fetch(); } catch (e) {
+      deps.store.logError('EmailIngest', 'gmail', e.message, '', {});
+      return Object.assign(out, { error: e.message });
+    }
+    if (!msgs.length) return out;
+    const chatId = deps.props.allowedChatId;
+    const ctx = deps.store.context();
+    const nowIso = D().iso(deps.now());
+    const base = {
+      categories: ctx.categories, rules: ctx.rules, locationWords: LG().parseJson(ctx.state.location_words, []),
+      ownerPatterns: CLS().ownerPatterns(ctx.state.owner_name_patterns), nowIso,
+    };
+    const fresh = [];
+    let sawBca = false;
+
+    msgs.forEach((m) => {
+      try {
+        const p = EP().parse(m);
+        if (!p.ok) {
+          if (p.reason === 'not_successful') { out.skipped++; deps.gmail.mark(m.id, 'processed'); return; }
+          out.unparsed++;
+          deps.store.logError('EmailIngest', 'parse_email', `${p.bank || 'unknown'} ${p.reason}`, '', { subject: String(m.subject || '').slice(0, 100) });
+          deps.gmail.mark(m.id, 'unparsed');
+          return;
+        }
+        if (p.bank === 'BCA') sawBca = true;
+        const c = CLS().fromEmail(p, Object.assign({ msgId: m.id, subject: m.subject }, base));
+        const toWrite = [];
+        c.rows.forEach((row) => {
+          const s = LG().settle(row, deps);
+          if (s.kind === 'merge') out.merged++;
+          else if (s.kind === 'ambiguous') {
+            out.asked++;
+            const o = LG().opts(ctx, D().ymd(deps.now()));
+            LG().ask('possible_duplicate', { candidate: row, match_ids: s.matches.map((x) => x.id) }, chatId, deps,
+              (pid) => MSG().possibleDuplicate(pid, row, s.matches, o));
+          } else toWrite.push(row);
+        });
+        if (c.ask) { out.asked++; ST().ask(c.ask.row, 'to', chatId, deps); }
+        if (toWrite.length) fresh.push.apply(fresh, deps.store.appendTransactions(toWrite));
+        deps.gmail.mark(m.id, 'processed');
+      } catch (e) {
+        deps.store.logError('EmailIngest', e.kind || 'exception', e.message, '', { subject: String(m.subject || '').slice(0, 100) });
+      }
+    });
+
+    if (sawBca) deps.store.setState('last_bca_email_at', nowIso);
+    out.written = fresh.length;
+    if (fresh.length) {
+      const o = LG().opts(ctx, D().ymd(deps.now()));
+      deps.tg.send(chatId, MSG().emailBatchCard(fresh, o), SILENT);
+    }
+    return out;
+  }
+
+  return { run };
+})();
+
+// ===== src/Flows/Ledger.js =====
+/**
+ * Ledger: shared steps every entry flow uses — Dedup then write/merge (APP_FLOW Flow: Dedup),
+ * QuestionCards backed by Pending, and card options. IO through deps.
+ */
+const Ledger = (() => {
+  const D = () => (typeof DateWib !== 'undefined' ? DateWib : require('../Core/DateWib.js').DateWib);
+  const DD = () => (typeof Dedup !== 'undefined' ? Dedup : require('../Core/Dedup.js').Dedup);
+
+  function parseJson(s, fallback) { try { return s ? JSON.parse(s) : fallback; } catch (e) { return fallback; } }
+
+  function opts(ctx, today) {
+    const names = {};
+    ctx.categories.forEach((c) => { names[c.id] = c.name; });
+    return { today, categoryName: (id) => names[id] || id };
+  }
+
+  /**
+   * Run Dedup for a candidate row and merge when it is the same transaction.
+   * probe (optional) = what Dedup compares (e.g. a mutasi line seen from its own account).
+   * @return {{kind:'new'|'merge'|'ambiguous', row:Object, matches?:Object[]}}
+   */
+  function settle(row, deps, probe) {
+    const p = Object.assign({}, row, probe || {});
+    const recent = deps.store.transactionsSince(D().addDays(String(p.txn_date).slice(0, 10), -2));
+    const res = DD().findMatches(p, recent);
+    if (res.kind === 'merge') {
+      const target = res.matches[0];
+      const patch = DD().mergePatch(target, row, row.source, D().iso(deps.now()));
+      if (Object.keys(patch).length) deps.store.updateTransaction(target.id, patch);
+      return { kind: 'merge', row: Object.assign({}, target, patch), patch };
+    }
+    return { kind: res.kind, row, matches: res.matches };
+  }
+
+  /**
+   * Create a Pending + send its QuestionCard. card = Messages card built with the pending id.
+   * @param {function(string):Object} cardFor pendingId -> card
+   * @return {string} pending id
+   */
+  function ask(kind, payload, chatId, deps, cardFor, sendOpts) {
+    const pid = deps.store.addPending({ kind, txn_id: payload.txn_id || '', payload_json: JSON.stringify(payload), created_at: D().iso(deps.now()) });
+    const mid = deps.tg.send(chatId, cardFor(pid), sendOpts);
+    deps.store.setPendingMessage(pid, mid);
+    return pid;
+  }
+
+  return { parseJson, opts, settle, ask };
+})();
+
+// ===== src/Flows/SelfTransfer.js =====
+/**
+ * Flow SelfTransfer (APP_FLOW): which of Pal's accounts a transfer went to (or came from).
+ * QuestionCard kinds self_transfer_target (side 'to') and self_transfer_source (side 'from').
+ * [Bukan punyaku] -> expense/income + CategoryPicker.
+ */
+const SelfTransfer = (() => {
+  const MSG = () => (typeof Messages !== 'undefined' ? Messages : require('../Messages.js').Messages);
+  const LG = () => (typeof Ledger !== 'undefined' ? Ledger : require('./Ledger.js').Ledger);
+  const CL = () => (typeof CategoryLearn !== 'undefined' ? CategoryLearn : require('./CategoryLearn.js').CategoryLearn);
+  const D = () => (typeof DateWib !== 'undefined' ? DateWib : require('../Core/DateWib.js').DateWib);
+  const OWN = ['BCA', 'BNI', 'Jago', 'Koperasi SSR'];
+  const KINDS = ['self_transfer_target', 'self_transfer_source'];
+
+  /** Accounts Pal can pick: his own, existing in Accounts, not the known side. */
+  function options(row, side, accounts) {
+    const known = side === 'from' ? row.to_account : row.account;
+    return OWN.filter((a) => accounts.indexOf(a) >= 0 && a !== known);
+  }
+
+  /** Hold the row in Pending and ask. */
+  function ask(row, side, chatId, deps, sendOpts) {
+    const opts = options(row, side, deps.store.context().accounts);
+    const kind = side === 'from' ? 'self_transfer_source' : 'self_transfer_target';
+    return LG().ask(kind, { candidate: row, side, options: opts }, chatId, deps, (pid) => MSG().selfTransfer(pid, row, opts, side), sendOpts);
+  }
+
+  function answer(pending, option, cb, deps) {
+    if (KINDS.indexOf(pending.kind) < 0) return false;
+    if (pending.status !== 'open') { deps.tg.answerCallback(cb.callback_id, MSG().alreadyProcessed()); return true; }
+    const p = LG().parseJson(pending.payload_json, {});
+    const cand = p.candidate;
+    const ctx = deps.store.context();
+    const o = LG().opts(ctx, D().ymd(deps.now()));
+    deps.store.resolvePending(pending.id, String(option));
+    const picked = (p.options || [])[option];
+    if (picked) {
+      const row = Object.assign({}, cand, p.side === 'from' ? { account: picked } : { to_account: picked });
+      const s = LG().settle(row, deps);
+      const card = s.kind === 'merge' ? MSG().mergedCard(s.row, o) : MSG().confirmCard(deps.store.appendTransactions([row]), o);
+      deps.tg.edit(cb.chat_id, cb.message_id, card);
+      deps.tg.answerCallback(cb.callback_id, '');
+      return true;
+    }
+    // Not Pal's own account: a normal expense (money out) or income (money in), then pick a category.
+    const incoming = p.side === 'from';
+    const row = Object.assign({}, cand, {
+      type: incoming ? 'income' : 'expense', account: incoming ? cand.to_account : cand.account, to_account: '',
+      category_id: incoming ? 'income-others' : 'others', flag: 'others_uncat', note: '',
+    });
+    const written = deps.store.appendTransactions([row])[0];
+    return CL().handle(['c', written.id], Object.assign({}, cb, { keyboard: [] }), deps);
+  }
+
+  return { ask, answer, options, KINDS };
+})();
+
 // ===== src/Flows/TextEntry.js =====
 /**
  * Flow TextEntry (APP_FLOW §3 "Catat dari teks"), steps 4–10, plus the answers to its
@@ -714,17 +1067,13 @@ const TextEntry = (() => {
   const FP = () => (typeof FastPath !== 'undefined' ? FastPath : require('../Core/FastPath.js').FastPath);
   const CAT = () => (typeof Categorize !== 'undefined' ? Categorize : require('../Core/Categorize.js').Categorize);
   const DD = () => (typeof Dedup !== 'undefined' ? Dedup : require('../Core/Dedup.js').Dedup);
+  const LG = () => (typeof Ledger !== 'undefined' ? Ledger : require('./Ledger.js').Ledger);
   const MSG = () => (typeof Messages !== 'undefined' ? Messages : require('../Messages.js').Messages);
 
   const TYPES = ['expense', 'income', 'transfer'];
 
-  function parseJson_(s, fallback) { try { return s ? JSON.parse(s) : fallback; } catch (e) { return fallback; } }
-
-  function cardOpts_(ctx, today) {
-    const names = {};
-    ctx.categories.forEach((c) => { names[c.id] = c.name; });
-    return { today, categoryName: (id) => names[id] || id };
-  }
+  const parseJson_ = (s, fallback) => LG().parseJson(s, fallback);
+  const cardOpts_ = (ctx, today) => LG().opts(ctx, today);
 
   /** Normalise fast-path / LLM items into candidate rows (or questions). */
   function buildCandidate_(item, msg, ctx, now) {
@@ -768,18 +1117,7 @@ const TextEntry = (() => {
     };
   }
 
-  /** Run Dedup, then write/merge. Returns {kind:'new'|'merge'|'ambiguous', row, matches}. */
-  function settle_(row, deps) {
-    const recent = deps.store.transactionsSince(D().addDays(row.txn_date, -2));
-    const res = DD().findMatches(row, recent);
-    if (res.kind === 'merge') {
-      const target = res.matches[0];
-      const patch = DD().mergePatch(target, row, row.source, D().iso(deps.now()));
-      if (Object.keys(patch).length) deps.store.updateTransaction(target.id, patch);
-      return { kind: 'merge', row: Object.assign({}, target, patch) };
-    }
-    return { kind: res.kind, row, matches: res.matches };
-  }
+  const settle_ = (row, deps) => LG().settle(row, deps);
 
   function itemsFromText_(msg, ctx, deps) {
     const msgDate = D().fromUnix(msg.date);
@@ -812,7 +1150,8 @@ const TextEntry = (() => {
    * @param {{update_id:number, chat_id:number, message_id:number, date:number, text:string}} msg
    * @return {{status:'done'|'error', error?:string}}
    */
-  function handle(msg, deps) {
+  function handle(msg, deps0) {
+    const deps = withHeading_(msg, deps0);
     const ctx = deps.store.context();
     const today = D().ymd(D().fromUnix(msg.date));
     const opts = cardOpts_(ctx, today);
@@ -845,12 +1184,24 @@ const TextEntry = (() => {
     return { status: 'done' };
   }
 
+  /** Voice/photo put a heading line (transcript, receipt summary) above the first card sent. */
+  function withHeading_(msg, deps) {
+    if (!msg.heading) return deps;
+    let heading = msg.heading;
+    const tg = Object.assign({}, deps.tg, {
+      send: (chatId, card, o) => {
+        const c = heading ? Object.assign({}, card, { text: heading + '\n' + card.text }) : card;
+        heading = '';
+        return deps.tg.send(chatId, c, o);
+      },
+    });
+    return Object.assign({}, deps, { tg });
+  }
+
   function ask_(kind, row, matches, msg, deps, opts) {
     const payload = { candidate: row, match_ids: matches.map((m) => m.id) };
-    const pid = deps.store.addPending({ kind, payload_json: JSON.stringify(payload), created_at: D().iso(deps.now()) });
-    const card = kind === 'amount_suspicious' ? MSG().amountSuspicious(pid, row.amount) : MSG().possibleDuplicate(pid, row, matches, opts);
-    const mid = deps.tg.send(msg.chat_id, card);
-    deps.store.setPendingMessage(pid, mid);
+    LG().ask(kind, payload, msg.chat_id, deps, (pid) => (kind === 'amount_suspicious'
+      ? MSG().amountSuspicious(pid, row.amount) : MSG().possibleDuplicate(pid, row, matches, opts)));
   }
 
   /**
@@ -897,7 +1248,7 @@ const TextEntry = (() => {
     return true;
   }
 
-  return { handle, answer };
+  return { handle, answer, ask: ask_ };
 })();
 
 // ===== src/Flows/Undo.js =====
@@ -985,6 +1336,61 @@ const Fmt = (() => {
   /** "makan siang" -> "Makan siang". */
   function cap(s) { s = String(s || '').trim(); return s.charAt(0).toUpperCase() + s.slice(1); }
   return { rupiah, dateShort, esc, cap };
+})();
+
+// ===== src/Infra/Gmail.js =====
+/**
+ * Gmail for EmailIngest. Bank mails of the same subject get threaded by Gmail, and labels are
+ * per thread, so "already processed" is tracked per message id in Script Properties (EMAIL_SEEN,
+ * pruned after 10 days); labels stay as a visible trail (DECISIONS B-004).
+ * Labels are jejakduit/* on production and jejakduit-dev/* when the Sheet name contains "Dev".
+ */
+const Gmail = (() => {
+  const QUERY = 'from:(bca@bca.co.id OR wondr@bni.co.id) newer_than:7d';
+  const FROM = /bca@bca\.co\.id|wondr@bni\.co\.id/i;
+  const SEEN_KEY = 'EMAIL_SEEN';
+  const KEEP_DAYS = 10;
+  const threads_ = {};
+
+  function prefix() { return /\bdev\b/i.test(SpreadsheetApp.getActiveSpreadsheet().getName()) ? 'jejakduit-dev' : 'jejakduit'; }
+  function label_(name) {
+    const n = prefix() + '/' + name;
+    return GmailApp.getUserLabelByName(n) || GmailApp.createLabel(n);
+  }
+  /** Create the labels (setup). */
+  function ensureLabels() { label_('processed'); label_('unparsed'); }
+
+  const today_ = () => Math.floor(Date.now() / 86400000);
+  function seen_() {
+    let s = {};
+    try { s = JSON.parse(Props.get(SEEN_KEY) || '{}'); } catch (e) { s = {}; }
+    const min = today_() - KEEP_DAYS;
+    Object.keys(s).forEach((k) => { if (s[k] < min) delete s[k]; });
+    return s;
+  }
+
+  /** Unprocessed bank messages, oldest first. @return {{id, from, subject, body}[]} */
+  function fetch() {
+    const seen = seen_();
+    const out = [];
+    GmailApp.search(QUERY, 0, 100).forEach((t) => t.getMessages().forEach((m) => {
+      const id = m.getId();
+      if (seen[id] || !FROM.test(m.getFrom())) return;
+      threads_[id] = t;
+      out.push({ id, from: m.getFrom(), subject: m.getSubject(), body: m.getBody(), at: m.getDate().getTime() });
+    }));
+    return out.sort((a, b) => a.at - b.at);
+  }
+
+  /** Remember the message as handled and label its thread. kind = 'processed' | 'unparsed'. */
+  function mark(id, kind) {
+    const seen = seen_();
+    seen[id] = today_();
+    Props.set(SEEN_KEY, JSON.stringify(seen));
+    try { if (threads_[id]) threads_[id].addLabel(label_(kind)); } catch (e) { /* label is only a trail */ }
+  }
+
+  return { fetch, mark, ensureLabels, prefix };
 })();
 
 // ===== src/Infra/Lock.js =====
@@ -1335,6 +1741,14 @@ function deps_() {
   return { store: Store, tg: Telegram, ai: OpenAI, now: () => new Date(), props: { allowedChatId: Props.get('ALLOWED_CHAT_ID') } };
 }
 
+/** Job: every 15 min (installTriggers). Bank e-mails -> Transactions, one silent EmailBatchCard. */
+function pollBankEmails() {
+  const deps = Object.assign(deps_(), { gmail: Gmail });
+  const r = EmailIngest.run(deps);
+  console.log('pollBankEmails', JSON.stringify(r));
+  return r;
+}
+
 /** Telegram webhook. Always returns empty 200; never throws back to Telegram. */
 function doPost(e) {
   try {
@@ -1502,6 +1916,43 @@ const Messages = (() => {
     };
   }
 
+  /** EmailBatchCard (silent): new rows from one email run + [Ubah #n] per row (opens rowMenu). */
+  function emailBatchCard(rows, opts, note) {
+    const lines = rows.map((r) => {
+      // source 'text' here = show note before merchant, no source label (the header already says email)
+      const l = line(Object.assign({}, r, { source: 'text', verified: false }), Object.assign({}, opts, { showTime: true }));
+      const extra = r.type === 'transfer' && r.to_account !== 'Cash' ? ' · transfer ke rekening sendiri' : '';
+      return isVoid_(r) ? `<s>${l}</s> · Dibatalkan` : l + extra;
+    });
+    let text = `${rows.length} transaksi baru dari email:\n${lines.join('\n')}`;
+    if (note) text += `\n${note}`;
+    const btns = rows.map((r, i) => (isVoid_(r)
+      ? { text: `Balikin #${i + 1}`, callback_data: `ur|${r.id}` }
+      : { text: `Ubah #${i + 1}`, callback_data: `m|${r.id}` }));
+    const kb = [];
+    for (let i = 0; i < btns.length; i += 4) kb.push(btns.slice(i, i + 4));
+    return { text, keyboard: kb };
+  }
+  /** Row menu from [Ubah #n]: Kategori / Akun / Undo / Kembali. */
+  function rowMenu(row, opts) {
+    const first = [];
+    if (row.type !== 'transfer') first.push({ text: 'Ganti kategori', callback_data: `c|${row.id}` });
+    first.push({ text: 'Ganti akun', callback_data: `a|${row.id}` }, { text: 'Undo', callback_data: `u|${row.id}` });
+    return { text: `Ubah:\n${line(row, Object.assign({}, opts, { showTime: true }))}`, keyboard: [first, [{ text: '← Kembali', callback_data: `x|${row.id}` }]] };
+  }
+  /** self_transfer_target / self_transfer_source QuestionCard. options = account names; last button = not mine. */
+  function selfTransfer(pendingId, row, options, side) {
+    const F = fmt_();
+    const text = side === 'from'
+      ? `${F.rupiah(row.amount)} masuk ke ${F.esc(row.to_account)} dari rekening atas nama kamu. Dari rekening yang mana?`
+      : `${F.rupiah(row.amount)} dari ${F.esc(row.account)} ke rekening atas nama kamu. Masuk ke rekening yang mana?`;
+    const btns = options.map((a, i) => ({ text: a, callback_data: `p|${pendingId}|${i}` }));
+    btns.push({ text: 'Bukan punyaku', callback_data: `p|${pendingId}|${options.length}` });
+    const kb = [];
+    for (let i = 0; i < btns.length; i += 3) kb.push(btns.slice(i, i + 3));
+    return { text, keyboard: kb };
+  }
+
   const help = () => ({
     text: 'Ketik aja seperti chat:\n• kopi 18rb\n• parkir 5rb, makan siang 30rb bni\n• kemarin bensin 50rb cash\n' +
       'Kirim foto struk atau screenshot mutasi, atau voice note.\nTransaksi myBCA masuk sendiri dari email.',
@@ -1529,7 +1980,7 @@ const Messages = (() => {
   /** Setup checklist for /start (DESIGN_SPEC §3). s = {email, owner, jago} booleans. */
   function setupChecks(s) {
     return [
-      { label: 'email BCA', ok: s.email, fix: 'belum ada email BCA yang terbaca (aktif setelah EmailIngest jalan).' },
+      { label: 'email BCA', ok: s.email, fix: 'belum ada email transaksi BCA yang masuk. Pastikan notifikasi email myBCA dikirim ke Gmail ini.' },
       { label: 'nama pemilik', ok: s.owner, fix: 'isi owner_name_patterns di tab State, misal ["BUDI CONTOH","BUDI C.*"].' },
       { label: 'akun Jago', ok: s.jago, fix: 'tambah baris Jago di tab Accounts (opening_balance dan opening_date dari aplikasi Jago).' },
     ];
@@ -1539,6 +1990,7 @@ const Messages = (() => {
     line, confirmCard, mergedCard, amountSuspicious, possibleDuplicate, help, start, noAmount, llmFailed, quotaReached,
     editIgnored, sheetBusy, tooManyItems, dateUnclear, unknownCommand, buttonExpired, alreadyProcessed, notYet, cancelled, mediaNotYet, setupChecks,
     categoryGroups, categoryList, accountList, ruleLearned, lastList, nothingToUndo,
+    emailBatchCard, rowMenu, selfTransfer,
   };
 })();
 
@@ -1554,6 +2006,8 @@ const Router = (() => {
   const CL = () => (typeof CategoryLearn !== 'undefined' ? CategoryLearn : require('./Flows/CategoryLearn.js').CategoryLearn);
   const AC = () => (typeof AccountChange !== 'undefined' ? AccountChange : require('./Flows/AccountChange.js').AccountChange);
   const UN = () => (typeof Undo !== 'undefined' ? Undo : require('./Flows/Undo.js').Undo);
+  const CARDS = () => (typeof Cards !== 'undefined' ? Cards : require('./Flows/Cards.js').Cards);
+  const ST = () => (typeof SelfTransfer !== 'undefined' ? SelfTransfer : require('./Flows/SelfTransfer.js').SelfTransfer);
   const D = () => (typeof DateWib !== 'undefined' ? DateWib : require('./Core/DateWib.js').DateWib);
 
   function kindOf_(m) {
@@ -1598,6 +2052,9 @@ const Router = (() => {
     return status;
   }
 
+  /** Flows that answer QuestionCards (Pending), each returns false for kinds it does not own. */
+  function answerers_() { return [TE(), ST()]; }
+
   function callback_(cq, deps) {
     const parts = String(cq.data || '').split('|');
     const cb = {
@@ -1608,10 +2065,11 @@ const Router = (() => {
     let handled = false;
     if (op === 'p') {
       const pending = deps.store.getPending(parts[1]);
-      handled = !!pending && TE().answer(pending, Number(parts[2]), cb, deps);
+      handled = !!pending && answerers_().some((f) => f.answer(pending, Number(parts[2]), cb, deps));
     } else if (op === 'c' || op === 'cg' || op === 'cs') handled = CL().handle(parts, cb, deps);
     else if (op === 'a' || op === 'as' || op === 'x') handled = AC().handle(parts, cb, deps);
     else if (op === 'u' || op === 'ur') handled = UN().handle(parts, cb, deps);
+    else if (op === 'm') handled = CARDS().menu(parts, cb, deps);
     if (!handled) deps.tg.answerCallback(cq.id, MSG().buttonExpired());
     return 'done';
   }
@@ -1642,6 +2100,8 @@ function setup() {
   if (!Props.get('ALLOWED_CHAT_ID')) Props.set('ALLOWED_CHAT_ID', detectChatId_());
   setupSheet_();
   setupWebhook_();
+  Gmail.ensureLabels();
+  installTriggers();
   Telegram.send(Number(Props.get('ALLOWED_CHAT_ID')), Messages.help());
   console.log('setup selesai. Cek Telegram: bot sudah kirim pesan bantuan.');
 }
@@ -1722,4 +2182,14 @@ function setupWebhook_() {
   const info = Telegram.api('getWebhookInfo', {});
   console.log('getWebhookInfo', JSON.stringify(Object.assign({}, info, { url: '[hidden]' })));
   if (info.last_error_message) console.warn('Webhook error dari Telegram: ' + info.last_error_message);
+}
+
+/** Time-driven jobs (TECH_SPEC §5 Triggers). Idempotent: replaces this project's own triggers. */
+const JOB_TRIGGERS = ['pollBankEmails'];
+function installTriggers() {
+  ScriptApp.getProjectTriggers().forEach((t) => {
+    if (JOB_TRIGGERS.indexOf(t.getHandlerFunction()) >= 0) ScriptApp.deleteTrigger(t);
+  });
+  ScriptApp.newTrigger('pollBankEmails').timeBased().everyMinutes(15).create();
+  console.log('Trigger aktif: pollBankEmails tiap 15 menit.');
 }

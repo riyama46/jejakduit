@@ -129,6 +129,43 @@ const Messages = (() => {
     };
   }
 
+  /** EmailBatchCard (silent): new rows from one email run + [Ubah #n] per row (opens rowMenu). */
+  function emailBatchCard(rows, opts, note) {
+    const lines = rows.map((r) => {
+      // source 'text' here = show note before merchant, no source label (the header already says email)
+      const l = line(Object.assign({}, r, { source: 'text', verified: false }), Object.assign({}, opts, { showTime: true }));
+      const extra = r.type === 'transfer' && r.to_account !== 'Cash' ? ' · transfer ke rekening sendiri' : '';
+      return isVoid_(r) ? `<s>${l}</s> · Dibatalkan` : l + extra;
+    });
+    let text = `${rows.length} transaksi baru dari email:\n${lines.join('\n')}`;
+    if (note) text += `\n${note}`;
+    const btns = rows.map((r, i) => (isVoid_(r)
+      ? { text: `Balikin #${i + 1}`, callback_data: `ur|${r.id}` }
+      : { text: `Ubah #${i + 1}`, callback_data: `m|${r.id}` }));
+    const kb = [];
+    for (let i = 0; i < btns.length; i += 4) kb.push(btns.slice(i, i + 4));
+    return { text, keyboard: kb };
+  }
+  /** Row menu from [Ubah #n]: Kategori / Akun / Undo / Kembali. */
+  function rowMenu(row, opts) {
+    const first = [];
+    if (row.type !== 'transfer') first.push({ text: 'Ganti kategori', callback_data: `c|${row.id}` });
+    first.push({ text: 'Ganti akun', callback_data: `a|${row.id}` }, { text: 'Undo', callback_data: `u|${row.id}` });
+    return { text: `Ubah:\n${line(row, Object.assign({}, opts, { showTime: true }))}`, keyboard: [first, [{ text: '← Kembali', callback_data: `x|${row.id}` }]] };
+  }
+  /** self_transfer_target / self_transfer_source QuestionCard. options = account names; last button = not mine. */
+  function selfTransfer(pendingId, row, options, side) {
+    const F = fmt_();
+    const text = side === 'from'
+      ? `${F.rupiah(row.amount)} masuk ke ${F.esc(row.to_account)} dari rekening atas nama kamu. Dari rekening yang mana?`
+      : `${F.rupiah(row.amount)} dari ${F.esc(row.account)} ke rekening atas nama kamu. Masuk ke rekening yang mana?`;
+    const btns = options.map((a, i) => ({ text: a, callback_data: `p|${pendingId}|${i}` }));
+    btns.push({ text: 'Bukan punyaku', callback_data: `p|${pendingId}|${options.length}` });
+    const kb = [];
+    for (let i = 0; i < btns.length; i += 3) kb.push(btns.slice(i, i + 3));
+    return { text, keyboard: kb };
+  }
+
   const help = () => ({
     text: 'Ketik aja seperti chat:\n• kopi 18rb\n• parkir 5rb, makan siang 30rb bni\n• kemarin bensin 50rb cash\n' +
       'Kirim foto struk atau screenshot mutasi, atau voice note.\nTransaksi myBCA masuk sendiri dari email.',
@@ -156,7 +193,7 @@ const Messages = (() => {
   /** Setup checklist for /start (DESIGN_SPEC §3). s = {email, owner, jago} booleans. */
   function setupChecks(s) {
     return [
-      { label: 'email BCA', ok: s.email, fix: 'belum ada email BCA yang terbaca (aktif setelah EmailIngest jalan).' },
+      { label: 'email BCA', ok: s.email, fix: 'belum ada email transaksi BCA yang masuk. Pastikan notifikasi email myBCA dikirim ke Gmail ini.' },
       { label: 'nama pemilik', ok: s.owner, fix: 'isi owner_name_patterns di tab State, misal ["BUDI CONTOH","BUDI C.*"].' },
       { label: 'akun Jago', ok: s.jago, fix: 'tambah baris Jago di tab Accounts (opening_balance dan opening_date dari aplikasi Jago).' },
     ];
@@ -166,6 +203,7 @@ const Messages = (() => {
     line, confirmCard, mergedCard, amountSuspicious, possibleDuplicate, help, start, noAmount, llmFailed, quotaReached,
     editIgnored, sheetBusy, tooManyItems, dateUnclear, unknownCommand, buttonExpired, alreadyProcessed, notYet, cancelled, mediaNotYet, setupChecks,
     categoryGroups, categoryList, accountList, ruleLearned, lastList, nothingToUndo,
+    emailBatchCard, rowMenu, selfTransfer,
   };
 })();
 

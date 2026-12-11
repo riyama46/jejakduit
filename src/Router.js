@@ -9,6 +9,8 @@ const Router = (() => {
   const CL = () => (typeof CategoryLearn !== 'undefined' ? CategoryLearn : require('./Flows/CategoryLearn.js').CategoryLearn);
   const AC = () => (typeof AccountChange !== 'undefined' ? AccountChange : require('./Flows/AccountChange.js').AccountChange);
   const UN = () => (typeof Undo !== 'undefined' ? Undo : require('./Flows/Undo.js').Undo);
+  const CARDS = () => (typeof Cards !== 'undefined' ? Cards : require('./Flows/Cards.js').Cards);
+  const ST = () => (typeof SelfTransfer !== 'undefined' ? SelfTransfer : require('./Flows/SelfTransfer.js').SelfTransfer);
   const D = () => (typeof DateWib !== 'undefined' ? DateWib : require('./Core/DateWib.js').DateWib);
 
   function kindOf_(m) {
@@ -53,6 +55,9 @@ const Router = (() => {
     return status;
   }
 
+  /** Flows that answer QuestionCards (Pending), each returns false for kinds it does not own. */
+  function answerers_() { return [TE(), ST()]; }
+
   function callback_(cq, deps) {
     const parts = String(cq.data || '').split('|');
     const cb = {
@@ -63,10 +68,11 @@ const Router = (() => {
     let handled = false;
     if (op === 'p') {
       const pending = deps.store.getPending(parts[1]);
-      handled = !!pending && TE().answer(pending, Number(parts[2]), cb, deps);
+      handled = !!pending && answerers_().some((f) => f.answer(pending, Number(parts[2]), cb, deps));
     } else if (op === 'c' || op === 'cg' || op === 'cs') handled = CL().handle(parts, cb, deps);
     else if (op === 'a' || op === 'as' || op === 'x') handled = AC().handle(parts, cb, deps);
     else if (op === 'u' || op === 'ur') handled = UN().handle(parts, cb, deps);
+    else if (op === 'm') handled = CARDS().menu(parts, cb, deps);
     if (!handled) deps.tg.answerCallback(cq.id, MSG().buttonExpired());
     return 'done';
   }

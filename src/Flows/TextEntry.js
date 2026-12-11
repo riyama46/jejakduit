@@ -10,17 +10,13 @@ const TextEntry = (() => {
   const FP = () => (typeof FastPath !== 'undefined' ? FastPath : require('../Core/FastPath.js').FastPath);
   const CAT = () => (typeof Categorize !== 'undefined' ? Categorize : require('../Core/Categorize.js').Categorize);
   const DD = () => (typeof Dedup !== 'undefined' ? Dedup : require('../Core/Dedup.js').Dedup);
+  const LG = () => (typeof Ledger !== 'undefined' ? Ledger : require('./Ledger.js').Ledger);
   const MSG = () => (typeof Messages !== 'undefined' ? Messages : require('../Messages.js').Messages);
 
   const TYPES = ['expense', 'income', 'transfer'];
 
-  function parseJson_(s, fallback) { try { return s ? JSON.parse(s) : fallback; } catch (e) { return fallback; } }
-
-  function cardOpts_(ctx, today) {
-    const names = {};
-    ctx.categories.forEach((c) => { names[c.id] = c.name; });
-    return { today, categoryName: (id) => names[id] || id };
-  }
+  const parseJson_ = (s, fallback) => LG().parseJson(s, fallback);
+  const cardOpts_ = (ctx, today) => LG().opts(ctx, today);
 
   /** Normalise fast-path / LLM items into candidate rows (or questions). */
   function buildCandidate_(item, msg, ctx, now) {
@@ -64,18 +60,7 @@ const TextEntry = (() => {
     };
   }
 
-  /** Run Dedup, then write/merge. Returns {kind:'new'|'merge'|'ambiguous', row, matches}. */
-  function settle_(row, deps) {
-    const recent = deps.store.transactionsSince(D().addDays(row.txn_date, -2));
-    const res = DD().findMatches(row, recent);
-    if (res.kind === 'merge') {
-      const target = res.matches[0];
-      const patch = DD().mergePatch(target, row, row.source, D().iso(deps.now()));
-      if (Object.keys(patch).length) deps.store.updateTransaction(target.id, patch);
-      return { kind: 'merge', row: Object.assign({}, target, patch) };
-    }
-    return { kind: res.kind, row, matches: res.matches };
-  }
+  const settle_ = (row, deps) => LG().settle(row, deps);
 
   function itemsFromText_(msg, ctx, deps) {
     const msgDate = D().fromUnix(msg.date);
@@ -108,7 +93,8 @@ const TextEntry = (() => {
    * @param {{update_id:number, chat_id:number, message_id:number, date:number, text:string}} msg
    * @return {{status:'done'|'error', error?:string}}
    */
-  function handle(msg, deps) {
+  function handle(msg, deps0) {
+    const deps = withHeading_(msg, deps0);
     const ctx = deps.store.context();
     const today = D().ymd(D().fromUnix(msg.date));
     const opts = cardOpts_(ctx, today);
@@ -141,12 +127,24 @@ const TextEntry = (() => {
     return { status: 'done' };
   }
 
+  /** Voice/photo put a heading line (transcript, receipt summary) above the first card sent. */
+  function withHeading_(msg, deps) {
+    if (!msg.heading) return deps;
+    let heading = msg.heading;
+    const tg = Object.assign({}, deps.tg, {
+      send: (chatId, card, o) => {
+        const c = heading ? Object.assign({}, card, { text: heading + '\n' + card.text }) : card;
+        heading = '';
+        return deps.tg.send(chatId, c, o);
+      },
+    });
+    return Object.assign({}, deps, { tg });
+  }
+
   function ask_(kind, row, matches, msg, deps, opts) {
     const payload = { candidate: row, match_ids: matches.map((m) => m.id) };
-    const pid = deps.store.addPending({ kind, payload_json: JSON.stringify(payload), created_at: D().iso(deps.now()) });
-    const card = kind === 'amount_suspicious' ? MSG().amountSuspicious(pid, row.amount) : MSG().possibleDuplicate(pid, row, matches, opts);
-    const mid = deps.tg.send(msg.chat_id, card);
-    deps.store.setPendingMessage(pid, mid);
+    LG().ask(kind, payload, msg.chat_id, deps, (pid) => (kind === 'amount_suspicious'
+      ? MSG().amountSuspicious(pid, row.amount) : MSG().possibleDuplicate(pid, row, matches, opts)));
   }
 
   /**
@@ -193,7 +191,7 @@ const TextEntry = (() => {
     return true;
   }
 
-  return { handle, answer };
+  return { handle, answer, ask: ask_ };
 })();
 
 if (typeof module !== 'undefined') module.exports = { TextEntry };
