@@ -1,0 +1,68 @@
+/**
+ * Router: auth -> Inbox dedup (update_id) -> dispatch to a flow. Never throws.
+ * deps = {store, tg, ai, now, props:{allowedChatId}}
+ */
+const Router = (() => {
+  const MSG = () => (typeof Messages !== 'undefined' ? Messages : require('./Messages.js').Messages);
+  const TE = () => (typeof TextEntry !== 'undefined' ? TextEntry : require('./Flows/TextEntry.js').TextEntry);
+  const CMD = () => (typeof Commands !== 'undefined' ? Commands : require('./Flows/Commands.js').Commands);
+  const D = () => (typeof DateWib !== 'undefined' ? DateWib : require('./Core/DateWib.js').DateWib);
+
+  function kindOf_(m) {
+    if (m.voice) return 'voice';
+    if (m.photo) return 'photo';
+    return 'text';
+  }
+
+  function route(update, deps) {
+    const cq = update.callback_query;
+    const m = update.message || update.edited_message;
+    const chatId = cq ? cq.from && cq.from.id : m && m.chat && m.chat.id;
+    if (!chatId || String(chatId) !== String(deps.props.allowedChatId)) {
+      deps.store.logError('Router', 'unauthorized', 'chat id not allowed', update.update_id, {});
+      return 'unauthorized';
+    }
+    if (deps.store.inboxSeen(update.update_id)) return 'duplicate';
+
+    const kind = cq ? 'callback' : update.edited_message ? 'edited' : kindOf_(m);
+    deps.store.inboxStart({
+      update_id: update.update_id, chat_id: chatId, kind,
+      msg_date: m ? D().iso(D().fromUnix(m.date)) : '', text: cq ? cq.data : String((m && (m.text || m.caption)) || '').slice(0, 500),
+      file_id: m && m.voice ? m.voice.file_id : m && m.photo ? m.photo[m.photo.length - 1].file_id : '',
+    });
+
+    let status = 'done'; let error = '';
+    try {
+      if (kind === 'callback') status = callback_(cq, deps);
+      else if (kind === 'edited') { deps.tg.send(chatId, MSG().editIgnored()); status = 'ignored'; }
+      else if (kind !== 'text') deps.tg.send(chatId, MSG().mediaNotYet());
+      else {
+        const msg = { update_id: update.update_id, chat_id: chatId, message_id: m.message_id, date: m.date, text: m.text || '' };
+        const r = /^\//.test(msg.text.trim()) ? CMD().handle(msg, deps) : TE().handle(msg, deps);
+        status = r.status; error = r.error || '';
+      }
+    } catch (e) {
+      status = 'error'; error = e.message;
+      deps.store.logError('Router', e.kind || 'exception', e.message, update.update_id, {});
+      try { deps.tg.send(chatId, e.kind === 'lock_timeout' ? MSG().sheetBusy() : MSG().llmFailed()); } catch (e2) { /* nothing else to do */ }
+    }
+    deps.store.inboxFinish(update.update_id, status, error);
+    return status;
+  }
+
+  function callback_(cq, deps) {
+    const parts = String(cq.data || '').split('|');
+    const cb = { chat_id: cq.message.chat.id, message_id: cq.message.message_id, callback_id: cq.id };
+    if (parts[0] === 'p') {
+      const pending = deps.store.getPending(parts[1]);
+      if (!pending || !TE().answer(pending, Number(parts[2]), cb, deps)) deps.tg.answerCallback(cq.id, MSG().buttonExpired());
+      return 'done';
+    }
+    deps.tg.answerCallback(cq.id, MSG().notYet()); // c| a| u| land with CategoryLearn / AccountPicker / Undo
+    return 'done';
+  }
+
+  return { route };
+})();
+
+if (typeof module !== 'undefined') module.exports = { Router };

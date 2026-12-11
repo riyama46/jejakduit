@@ -1,0 +1,61 @@
+/**
+ * Sheets: tab access by header name (never by hardcoded column index, TECH_SPEC §3).
+ */
+const Sheets = (() => {
+  const DATE_ONLY = ['txn_date', 'opening_date'];
+
+  function sheet_(name) {
+    const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(name);
+    if (!sh) throw new Error('Tab not found: ' + name + ' (run setup())');
+    return sh;
+  }
+  function headers(name) {
+    const sh = sheet_(name);
+    const lastCol = sh.getLastColumn();
+    return lastCol ? sh.getRange(1, 1, 1, lastCol).getValues()[0].map(String) : [];
+  }
+  function cell_(h, v) {
+    if (!(v instanceof Date)) return v;
+    if (h === 'txn_time') return DateWib.hm(v);
+    return DATE_ONLY.indexOf(h) >= 0 ? DateWib.ymd(v) : DateWib.iso(v);
+  }
+  /** All rows as objects; each has _row (1-based sheet row). */
+  function readAll(name) {
+    const sh = sheet_(name);
+    const hs = headers(name);
+    const n = sh.getLastRow() - 1;
+    if (n <= 0) return [];
+    return sh.getRange(2, 1, n, hs.length).getValues().map((vals, i) => {
+      const o = { _row: i + 2 };
+      hs.forEach((h, j) => { if (h) o[h] = cell_(h, vals[j]); });
+      return o;
+    });
+  }
+  function toCell_(v) {
+    if (v === true) return true;
+    if (v === false) return false;
+    return v === null || v === undefined ? '' : v;
+  }
+  /** Append objects in header order (unknown keys ignored). */
+  function append(name, objs) {
+    if (!objs.length) return;
+    const sh = sheet_(name);
+    const hs = headers(name);
+    const values = objs.map((o) => hs.map((h) => toCell_(o[h])));
+    sh.getRange(sh.getLastRow() + 1, 1, values.length, hs.length).setValues(values);
+  }
+  /** Set fields on the row whose keyCol == key (re-reads, so manual edits are respected). */
+  function updateBy(name, keyCol, key, patch) {
+    const rows = readAll(name);
+    const row = rows.find((r) => String(r[keyCol]) === String(key));
+    if (!row) return null;
+    const sh = sheet_(name);
+    const hs = headers(name);
+    Object.keys(patch).forEach((k) => {
+      const c = hs.indexOf(k);
+      if (c >= 0) sh.getRange(row._row, c + 1).setValue(toCell_(patch[k]));
+    });
+    return Object.assign(row, patch);
+  }
+  return { headers, readAll, append, updateBy };
+})();

@@ -1,0 +1,45 @@
+// In-memory fakes for flow tests (Store / Telegram / OpenAI).
+const categories = require('../fixtures/categories.js');
+
+function makeDeps({ rows = [], rules = [], state = {}, aiResult = null, aiError = null, now = '2026-12-11T13:05:00Z' } = {}) {
+  const tx = rows.map((r) => Object.assign({}, r));
+  const pending = [];
+  const sent = [];
+  const edits = [];
+  const answers = [];
+  const errors = [];
+  const counters = {};
+  let nextT = tx.length + 1;
+  const aiCalls = [];
+  const store = {
+    context: () => ({
+      categories, rules, accounts: ['Cash', 'BCA', 'BNI', 'Jago', 'Koperasi SSR', 'Investment'],
+      state: Object.assign({ default_account: 'BCA', location_words: '["spbu","pom","mall","plaza","stasiun","rest area"]', llm_monthly_cap: '1500' }, state, counters),
+    }),
+    transactionsSince: (ymd) => tx.filter((r) => String(r.txn_date) >= ymd),
+    appendTransactions: (newRows) => newRows.map((r) => { const w = Object.assign({ id: 'T' + String(nextT++).padStart(4, '0') }, r); tx.push(w); return w; }),
+    updateTransaction: (id, patch) => Object.assign(tx.find((r) => r.id === id), patch),
+    getTransaction: (id) => tx.find((r) => r.id === id) || null,
+    addPending: (p) => { const id = 'P' + String(pending.length + 1).padStart(4, '0'); pending.push(Object.assign({ id, status: 'open' }, p)); return id; },
+    setPendingMessage: (id, mid) => { pending.find((p) => p.id === id).tg_message_id = mid; },
+    resolvePending: (id, answer) => Object.assign(pending.find((p) => p.id === id), { status: 'resolved', answer }),
+    logError: (where, kind, message) => errors.push({ where, kind, message }),
+    bumpCounter: (k) => { counters[k] = String(Number(counters[k] || 0) + 1); },
+  };
+  let mid = 100;
+  const tg = {
+    send: (chatId, card) => { sent.push(card); return ++mid; },
+    edit: (chatId, messageId, card) => edits.push({ messageId, card }),
+    answerCallback: (id, text) => answers.push(text),
+    typing: () => {},
+  };
+  const ai = {
+    parseText: (text, ctx) => { aiCalls.push({ text, ctx }); if (aiError) throw aiError; return aiResult; },
+  };
+  return { deps: { store, tg, ai, now: () => new Date(now) }, tx, pending, sent, edits, answers, errors, aiCalls, counters };
+}
+
+// 2026-12-11 20:00 WIB
+const msg = (text, extra = {}) => Object.assign({ update_id: 900001, chat_id: 42, message_id: 7, date: 1796994000, text }, extra);
+
+module.exports = { makeDeps, msg };

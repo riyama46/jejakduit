@@ -104,10 +104,19 @@ const Messages = (() => {
   const alreadyProcessed = () => 'Sudah diproses';
   const notYet = () => 'Fitur ini belum aktif (versi Dev).';
   const cancelled = () => ({ text: 'Oke, nggak jadi dicatat.' });
+  const mediaNotYet = () => ({ text: 'Foto dan voice note belum bisa aku baca di versi ini. Ketik aja dulu, misal: kopi 18rb.' });
+  /** Setup checklist for /start (DESIGN_SPEC §3). s = {email, owner, jago} booleans. */
+  function setupChecks(s) {
+    return [
+      { label: 'email BCA', ok: s.email, fix: 'belum ada email BCA yang terbaca (aktif setelah EmailIngest jalan).' },
+      { label: 'nama pemilik', ok: s.owner, fix: 'isi owner_name_patterns di tab State, misal ["BUDI CONTOH","BUDI C.*"].' },
+      { label: 'akun Jago', ok: s.jago, fix: 'tambah baris Jago di tab Accounts (opening_balance dan opening_date dari aplikasi Jago).' },
+    ];
+  }
 
   return {
     line, confirmCard, mergedCard, amountSuspicious, possibleDuplicate, help, start, noAmount, llmFailed, quotaReached,
-    editIgnored, sheetBusy, tooManyItems, dateUnclear, unknownCommand, buttonExpired, alreadyProcessed, notYet, cancelled,
+    editIgnored, sheetBusy, tooManyItems, dateUnclear, unknownCommand, buttonExpired, alreadyProcessed, notYet, cancelled, mediaNotYet, setupChecks,
   };
 })();
 

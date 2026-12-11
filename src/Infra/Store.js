@@ -1,0 +1,87 @@
+/**
+ * Store: the Sheet-backed implementation of the store interface used by flows
+ * (see test/helpers/fakes.js for the same contract in memory).
+ */
+const Store = (() => {
+  let ctx_ = null;
+  const truthy_ = (v) => v === true || String(v).toUpperCase() === 'TRUE';
+
+  function state_() {
+    const out = {};
+    Sheets.readAll('State').forEach((r) => { if (r.key) out[r.key] = String(r.value); });
+    return out;
+  }
+  function context() {
+    if (ctx_) return ctx_;
+    ctx_ = {
+      categories: Sheets.readAll('Categories').map((c) => Object.assign({}, c, { active: truthy_(c.active) })),
+      rules: Sheets.readAll('Rules').map((r) => ({ pattern: String(r.pattern || ''), match: r.match || 'exact', category_id: r.category_id, nature: r.nature, type_override: r.type_override })),
+      accounts: Sheets.readAll('Accounts').map((a) => String(a.account)).filter(Boolean),
+      state: state_(),
+    };
+    return ctx_;
+  }
+  function setState(key, value) {
+    Lock.withLock(() => {
+      if (!Sheets.updateBy('State', 'key', key, { value: String(value) })) Sheets.append('State', [{ key, value: String(value) }]);
+    });
+    if (ctx_) ctx_.state[key] = String(value);
+  }
+  function bumpCounter(key) {
+    const cur = Number((context().state[key]) || 0);
+    setState(key, cur + 1);
+  }
+
+  const tx_ = () => Sheets.readAll('Transactions');
+  function transactionsSince(ymd) { return tx_().filter((r) => String(r.txn_date) >= ymd); }
+  function getTransaction(id) { return tx_().find((r) => r.id === id) || null; }
+  function nextId_(rows, prefix, width) {
+    const max = rows.reduce((m, r) => {
+      const n = Number(String(r.id || '').replace(prefix, ''));
+      return r.id && String(r.id).indexOf(prefix) === 0 && n > m ? n : m;
+    }, 0);
+    return (i) => prefix + String(max + 1 + i).padStart(width, '0');
+  }
+  /** Assigns T-ids from the current max inside the lock, then appends. */
+  function appendTransactions(rows) {
+    return Lock.withLock(() => {
+      const next = nextId_(tx_(), 'T', 4);
+      const withIds = rows.map((r, i) => Object.assign({ id: next(i) }, r));
+      Sheets.append('Transactions', withIds);
+      return withIds;
+    });
+  }
+  function updateTransaction(id, patch) { return Lock.withLock(() => Sheets.updateBy('Transactions', 'id', id, patch)); }
+
+  function addPending(p) {
+    return Lock.withLock(() => {
+      const id = nextId_(Sheets.readAll('Pending'), 'P', 4)(0);
+      Sheets.append('Pending', [Object.assign({ id, status: 'open', txn_id: '', tg_message_id: '', answer: '', resolved_at: '' }, p)]);
+      return id;
+    });
+  }
+  function getPending(id) { return Sheets.readAll('Pending').find((r) => r.id === id) || null; }
+  function setPendingMessage(id, mid) { Lock.withLock(() => Sheets.updateBy('Pending', 'id', id, { tg_message_id: mid })); }
+  function resolvePending(id, answer) {
+    Lock.withLock(() => Sheets.updateBy('Pending', 'id', id, { status: 'resolved', answer, resolved_at: DateWib.iso(new Date()) }));
+  }
+
+  function logError(where, kind, message, updateId, context2) { Log.error(where, kind, message, updateId, context2); }
+
+  // Inbox: idempotency per update_id (DEC-002): CacheService 6h + Inbox tab.
+  function inboxSeen(updateId) {
+    const cache = CacheService.getScriptCache();
+    if (cache.get('u' + updateId)) return true;
+    cache.put('u' + updateId, '1', 21600);
+    return Sheets.readAll('Inbox').some((r) => String(r.update_id) === String(updateId));
+  }
+  function inboxStart(rec) { Lock.withLock(() => Sheets.append('Inbox', [Object.assign({ status: 'processing', received_at: DateWib.iso(new Date()) }, rec)])); }
+  function inboxFinish(updateId, status, error) {
+    Lock.withLock(() => Sheets.updateBy('Inbox', 'update_id', updateId, { status, error: error || '', processed_at: DateWib.iso(new Date()) }));
+  }
+
+  return {
+    context, setState, bumpCounter, transactionsSince, getTransaction, appendTransactions, updateTransaction,
+    addPending, getPending, setPendingMessage, resolvePending, logError, inboxSeen, inboxStart, inboxFinish,
+  };
+})();
