@@ -105,11 +105,15 @@ function setupWebhook_() {
 }
 
 /** Time-driven jobs (TECH_SPEC §5 Triggers). Idempotent: replaces this project's own triggers. */
-const JOB_TRIGGERS = ['pollBankEmails'];
+const JOB_TRIGGERS = ['pollBankEmails', 'weeklyRecap', 'healthCheck', 'nudgeCash'];
 function installTriggers() {
   ScriptApp.getProjectTriggers().forEach((t) => {
     if (JOB_TRIGGERS.indexOf(t.getHandlerFunction()) >= 0) ScriptApp.deleteTrigger(t);
   });
   ScriptApp.newTrigger('pollBankEmails').timeBased().everyMinutes(15).create();
-  console.log('Trigger aktif: pollBankEmails tiap 15 menit.');
+  // Hours follow appsscript.json timeZone (Asia/Jakarta = WIB).
+  ScriptApp.newTrigger('weeklyRecap').timeBased().onWeekDay(ScriptApp.WeekDay.SUNDAY).atHour(20).nearMinute(0).create();
+  ScriptApp.newTrigger('healthCheck').timeBased().everyDays(1).atHour(9).nearMinute(0).create();
+  ScriptApp.newTrigger('nudgeCash').timeBased().everyDays(1).atHour(21).nearMinute(0).create();
+  console.log('Trigger aktif: pollBankEmails tiap 15 menit, healthCheck 09:00, nudgeCash 21:00, weeklyRecap Minggu 20:00.');
 }
