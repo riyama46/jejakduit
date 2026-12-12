@@ -28,4 +28,6 @@ Sheet Dev: **JejakDuit - Dev** (salinan "AI Expense Logger - Ledger"). Sheet pro
 
 **Update ke versi email + foto + voice (Des 2026):** tempel ulang kode, New version, lalu Run **`setup`** sekali: Google akan minta izin Gmail (Advanced → Go to project → Allow). Setup memasang trigger `pollBankEmails` tiap 15 menit dan label Gmail. Lalu langkah 6 di atas.
 
+**Update ke versi rekap mingguan + cek kesehatan + nudge cash (Des 2026):** tempel ulang kode, New version, lalu Run **`installTriggers`** sekali (tidak perlu `setup` penuh). Di **Triggers** harus ada `pollBankEmails` (15 menit), `healthCheck` (harian 09:00), `nudgeCash` (harian 21:00), `weeklyRecap` (Minggu 20:00). Mau lihat rekapnya sekarang? Run `weeklyRecap` manual: bot kirim rekap minggu berjalan dan tanya uang di dompet.
+
 Untuk developer (opsional): `npm install`, `npm test`, `npm run bundle`; atau pakai clasp (`.clasp.json.example`, rootDir `src`).

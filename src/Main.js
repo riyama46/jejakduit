@@ -14,6 +14,24 @@ function pollBankEmails() {
   return r;
 }
 
+/** Scheduled jobs (installTriggers). Each logs its result and never throws past ErrorLog. */
+function runJob_(name, flow) {
+  try {
+    const r = flow.run(Object.assign(deps_(), { chatId: Number(Props.get('ALLOWED_CHAT_ID')) }));
+    console.log(name, JSON.stringify(r));
+    return r;
+  } catch (err) {
+    Log.error(name, err.kind || 'exception', err && err.message, '', {});
+    return null;
+  }
+}
+/** Job: Sunday 20:00 WIB. */
+function weeklyRecap() { return runJob_('weeklyRecap', WeeklyRecap); }
+/** Job: daily 09:00 WIB. */
+function healthCheck() { return runJob_('healthCheck', HealthCheck); }
+/** Job: daily 21:00 WIB (also the Monday recap reminder). */
+function nudgeCash() { return runJob_('nudgeCash', NudgeCash); }
+
 /** Telegram webhook. Always returns empty 200; never throws back to Telegram. */
 function doPost(e) {
   try {

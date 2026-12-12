@@ -13,6 +13,7 @@ const Router = (() => {
   const ST = () => (typeof SelfTransfer !== 'undefined' ? SelfTransfer : require('./Flows/SelfTransfer.js').SelfTransfer);
   const VE = () => (typeof VoiceEntry !== 'undefined' ? VoiceEntry : require('./Flows/VoiceEntry.js').VoiceEntry);
   const PE = () => (typeof PhotoEntry !== 'undefined' ? PhotoEntry : require('./Flows/PhotoEntry.js').PhotoEntry);
+  const NC = () => (typeof NudgeCash !== 'undefined' ? NudgeCash : require('./Flows/NudgeCash.js').NudgeCash);
   const MUT = () => (typeof Mutasi !== 'undefined' ? Mutasi : require('./Flows/Mutasi.js').Mutasi);
   const D = () => (typeof DateWib !== 'undefined' ? DateWib : require('./Core/DateWib.js').DateWib);
 
@@ -61,7 +62,7 @@ const Router = (() => {
   }
 
   /** Flows that answer QuestionCards (Pending), each returns false for kinds it does not own. */
-  function answerers_() { return [TE(), ST(), PE(), MUT()]; }
+  function answerers_() { return [TE(), ST(), PE(), MUT(), NC()]; }
 
   function callback_(cq, deps) {
     const parts = String(cq.data || '').split('|');

@@ -670,6 +670,69 @@ const FastPath = (() => {
   return { parse, detectAccount, MAX_ITEMS };
 })();
 
+// ===== src/Core/Health.js =====
+/**
+ * Health: pure checks for job healthCheck (APP_FLOW Flow: Health check). Returns alerts to send
+ * and State keys to set; the job does the IO. Times are ISO strings or Date.
+ */
+const Health = (() => {
+  const DAY = 86400000;
+  const KNOWN_SOURCES = ['text', 'voice', 'photo', 'statement', 'email', 'adjustment', 'recurring'];
+  const ms_ = (v) => (v instanceof Date ? v.getTime() : Date.parse(String(v || '')));
+
+  /**
+   * @param {{now:Date, state:Object, errors:Object[], rows:Object[]}} input
+   *   errors = ErrorLog rows; rows = recent Transactions rows.
+   * @return {{alerts:{kind:string, n?:number, errKind?:string, pct?:number}[], setState:Object}}
+   */
+  function check(input) {
+    const now = input.now.getTime();
+    const st = input.state || {};
+    const alerts = [];
+    const setState = {};
+
+    // 1. No BCA e-mail for > 3 days, once per outage.
+    const lastBca = ms_(st.last_bca_email_at);
+    if (lastBca && now - lastBca > 3 * DAY) {
+      const sent = ms_(st.alert_bca_sent_at);
+      if (!sent || sent < lastBca) {
+        alerts.push({ kind: 'bca_email' });
+        setState.alert_bca_sent_at = input.now;
+      }
+    }
+
+    // 2. More than 5 of the same error in 24 h.
+    const counts = {};
+    (input.errors || []).forEach((e) => {
+      const t = ms_(e.at);
+      if (t && now - t <= DAY && e.kind) counts[e.kind] = (counts[e.kind] || 0) + 1;
+    });
+    Object.keys(counts).sort().forEach((k) => { if (counts[k] > 5) alerts.push({ kind: 'errors', errKind: k, n: counts[k] }); });
+
+    // 3. LLM usage this month > 80% of the cap, once per month.
+    const month = String(input.monthKey || '');
+    const cap = Number(st.llm_monthly_cap || 0);
+    const used = Number(st['llm_calls_' + month] || 0);
+    if (cap > 0 && used > 0.8 * cap && st.alert_llm_month !== month) {
+      alerts.push({ kind: 'llm_quota', pct: Math.floor((used / cap) * 100) });
+      setState.alert_llm_month = month;
+    }
+
+    // 4. Rows from another writer (old n8n bot) in the last 24 h.
+    const foreign = (input.rows || []).filter((r) => {
+      const t = ms_(r.created_at);
+      if (!t || now - t > DAY || r.status === 'void') return false;
+      if (KNOWN_SOURCES.indexOf(r.source) < 0) return true;
+      return ['text', 'voice', 'photo'].indexOf(r.source) >= 0 && !r.inbox_update_id;
+    });
+    if (foreign.length) alerts.push({ kind: 'foreign_rows', n: foreign.length });
+
+    return { alerts, setState };
+  }
+
+  return { check };
+})();
+
 // ===== src/Core/Merchant.js =====
 /**
  * Merchant: normalise merchant names so Rules match across sources. Pure module.
@@ -689,6 +752,60 @@ const Merchant = (() => {
     return tokens.join(' ');
   }
   return { normalize };
+})();
+
+// ===== src/Core/Recap.js =====
+/**
+ * Recap: pure numbers for the scheduled jobs (APP_FLOW WeeklyRecap, AtmWithdrawal/nudgeCash).
+ * Rows are Transactions objects; dates are YYYY-MM-DD (WIB). No IO.
+ */
+const Recap = (() => {
+  const D = () => (typeof DateWib !== 'undefined' ? DateWib : require('./DateWib.js').DateWib);
+  const ok_ = (r) => r.status !== 'void';
+  const truthy_ = (v) => v === true || String(v).toUpperCase() === 'TRUE';
+  const day_ = (r) => String(r.txn_date || '').slice(0, 10);
+
+  /** Monday..Sunday week containing ymd. */
+  function weekOf(ymd) {
+    const dow = new Date(Date.parse(ymd + 'T00:00:00Z')).getUTCDay(); // 0 = Sunday
+    const start = D().addDays(ymd, -((dow + 6) % 7));
+    return { start, end: D().addDays(start, 6) };
+  }
+
+  /**
+   * Expense stats for one week.
+   * @return {{total:number, top:{category_id:string, amount:number}[], count:number, verified:number}}
+   */
+  function weekStats(rows, week, topN) {
+    const inWeek = rows.filter((r) => ok_(r) && day_(r) >= week.start && day_(r) <= week.end);
+    const exp = inWeek.filter((r) => r.type === 'expense');
+    const by = {};
+    exp.forEach((r) => { const k = r.category_id || 'others'; by[k] = (by[k] || 0) + Number(r.amount || 0); });
+    const top = Object.keys(by).map((k) => ({ category_id: k, amount: by[k] }))
+      .sort((a, b) => b.amount - a.amount || (a.category_id < b.category_id ? -1 : 1)).slice(0, topN || 5);
+    return {
+      total: exp.reduce((s, r) => s + Number(r.amount || 0), 0),
+      top,
+      count: inWeek.length,
+      verified: inWeek.filter((r) => truthy_(r.verified)).length,
+    };
+  }
+
+  /**
+   * nudgeCash decision (APP_FLOW AtmWithdrawal step 3): latest ATM withdrawal (transfer to Cash)
+   * at least 2 days old, no Cash expense since, not nudged since (lastNudge = State.last_nudge_date).
+   * @return {Object|null} the withdrawal row to nudge about
+   */
+  function cashNudge(rows, today, lastNudge) {
+    const w = rows.filter((r) => ok_(r) && r.type === 'transfer' && r.to_account === 'Cash' && r.account !== 'Cash')
+      .sort((a, b) => (day_(a) + (a.txn_time || '') < day_(b) + (b.txn_time || '') ? 1 : -1))[0];
+    if (!w || D().diffDays(today, day_(w)) < 2) return null;
+    if (lastNudge && String(lastNudge).slice(0, 10) >= day_(w)) return null;
+    const spent = rows.some((r) => ok_(r) && r.type === 'expense' && r.account === 'Cash' && day_(r) >= day_(w));
+    return spent ? null : w;
+  }
+
+  return { weekOf, weekStats, cashNudge };
 })();
 
 // ===== src/Flows/AccountChange.js =====
@@ -947,6 +1064,35 @@ const EmailIngest = (() => {
   return { run };
 })();
 
+// ===== src/Flows/HealthCheck.js =====
+/**
+ * Job `healthCheck` (APP_FLOW Flow: Health check), daily 09:00 WIB. Sends AlertMessages.
+ * deps = {store, tg, now, chatId}
+ */
+const HealthCheck = (() => {
+  const MSG = () => (typeof Messages !== 'undefined' ? Messages : require('../Messages.js').Messages);
+  const D = () => (typeof DateWib !== 'undefined' ? DateWib : require('../Core/DateWib.js').DateWib);
+  const H = () => (typeof Health !== 'undefined' ? Health : require('../Core/Health.js').Health);
+
+  function run(deps) {
+    const now = deps.now();
+    const today = D().ymd(now);
+    const res = H().check({
+      now, state: deps.store.context().state, monthKey: today.slice(0, 7),
+      errors: deps.store.errorsSince(D().iso(new Date(now.getTime() - 86400000))),
+      rows: deps.store.transactionsSince(D().addDays(today, -7)),
+    });
+    res.alerts.forEach((a) => deps.tg.send(deps.chatId, MSG().alert(a)));
+    Object.keys(res.setState).forEach((k) => {
+      const v = res.setState[k];
+      deps.store.setState(k, v instanceof Date ? D().iso(v) : v);
+    });
+    return { alerts: res.alerts.map((a) => a.kind) };
+  }
+
+  return { run };
+})();
+
 // ===== src/Flows/Ledger.js =====
 /**
  * Ledger: shared steps every entry flow uses — Dedup then write/merge (APP_FLOW Flow: Dedup),
@@ -1136,6 +1282,54 @@ const Mutasi = (() => {
   }
 
   return { handle, processDoc, answer, dateOf };
+})();
+
+// ===== src/Flows/NudgeCash.js =====
+/**
+ * Job `nudgeCash` (APP_FLOW AtmWithdrawal step 3), daily 21:00 WIB: one nudge per ATM withdrawal
+ * with no Cash expense since. On Monday it also sends the WeeklyRecap reminder (TECH_SPEC §5).
+ * deps = {store, tg, now, chatId}
+ */
+const NudgeCash = (() => {
+  const MSG = () => (typeof Messages !== 'undefined' ? Messages : require('../Messages.js').Messages);
+  const D = () => (typeof DateWib !== 'undefined' ? DateWib : require('../Core/DateWib.js').DateWib);
+  const R = () => (typeof Recap !== 'undefined' ? Recap : require('../Core/Recap.js').Recap);
+  const WR = () => (typeof WeeklyRecap !== 'undefined' ? WeeklyRecap : require('./WeeklyRecap.js').WeeklyRecap);
+
+  function run(deps) {
+    const today = D().ymd(deps.now());
+    const out = { nudged: false, reminded: false };
+    if (new Date(Date.parse(today + 'T00:00:00Z')).getUTCDay() === 1) out.reminded = WR().remind(deps);
+
+    const askingCash = deps.store.pendingByKind('cash_check').some((p) => p.status === 'open');
+    if (askingCash) return out;
+    const ctx = deps.store.context();
+    const w = R().cashNudge(deps.store.transactionsSince(D().addDays(today, -30)), today, ctx.state.last_nudge_date);
+    if (!w) return out;
+    const pid = deps.store.addPending({ kind: 'cash_nudge', txn_id: w.id, payload_json: JSON.stringify({ amount: w.amount, date: w.txn_date }), created_at: D().iso(deps.now()) });
+    deps.store.setPendingMessage(pid, deps.tg.send(deps.chatId, MSG().cashNudge(pid, w, today)));
+    deps.store.setState('last_nudge_date', today);
+    out.nudged = true;
+    return out;
+  }
+
+  /** QuestionCard answer: 0 = [Cek dompet] -> cash_check Pending on the same message; 1 = [Nanti pas rekap]. */
+  function answer(pending, option, cb, deps) {
+    if (pending.kind !== 'cash_nudge') return false;
+    if (pending.status !== 'open') { deps.tg.answerCallback(cb.callback_id, MSG().alreadyProcessed()); return true; }
+    deps.store.resolvePending(pending.id, String(option));
+    if (option === 0) {
+      const pid = deps.store.addPending({ kind: 'cash_check', payload_json: JSON.stringify({ source: 'nudge' }), created_at: D().iso(deps.now()) });
+      deps.store.setPendingMessage(pid, cb.message_id);
+      deps.tg.edit(cb.chat_id, cb.message_id, MSG().cashAskCard());
+    } else {
+      deps.tg.edit(cb.chat_id, cb.message_id, MSG().nudgeLater());
+    }
+    deps.tg.answerCallback(cb.callback_id, '');
+    return true;
+  }
+
+  return { run, answer };
 })();
 
 // ===== src/Flows/PhotoEntry.js =====
@@ -1635,6 +1829,55 @@ const VoiceEntry = (() => {
   return { handle, MAX_SECONDS };
 })();
 
+// ===== src/Flows/WeeklyRecap.js =====
+/**
+ * Flow WeeklyRecap (APP_FLOW): job `weeklyRecap`, Sunday 20:00 WIB.
+ * Sends the recap, asks for mutasi per bank account and opens a cash_check Pending
+ * (answered by CashCheck). deps = {store, tg, now, chatId}
+ */
+const WeeklyRecap = (() => {
+  const MSG = () => (typeof Messages !== 'undefined' ? Messages : require('../Messages.js').Messages);
+  const D = () => (typeof DateWib !== 'undefined' ? DateWib : require('../Core/DateWib.js').DateWib);
+  const R = () => (typeof Recap !== 'undefined' ? Recap : require('../Core/Recap.js').Recap);
+  const BANKS = ['BCA', 'BNI', 'Jago'];
+
+  function run(deps) {
+    const ctx = deps.store.context();
+    const today = D().ymd(deps.now());
+    const week = R().weekOf(today);
+    const prev = { start: D().addDays(week.start, -7), end: D().addDays(week.start, -1) };
+    const rows = deps.store.transactionsSince(prev.start);
+    const stats = R().weekStats(rows, week, 5);
+    const prevTotal = R().weekStats(rows, prev, 5).total;
+
+    // Older cash questions are replaced by this one.
+    deps.store.pendingByKind('cash_check').filter((p) => p.status === 'open').forEach((p) => deps.store.expirePending(p.id));
+    const open = deps.store.openPending().filter((p) => p.kind !== 'cash_check' && p.kind !== 'cash_nudge');
+    const flagged = deps.store.transactionsSince(D().addDays(today, -60)).filter((r) => r.status !== 'void' && r.flag);
+    const mutasi = BANKS.filter((a) => ctx.accounts.indexOf(a) >= 0).map((a) => ({ account: a, since: String(ctx.state['last_verified_' + a] || '').slice(0, 10) }));
+
+    const names = {};
+    ctx.categories.forEach((c) => { names[c.id] = c.name; });
+    const card = MSG().weeklyRecap({ week, stats, prevTotal, review: open.length + flagged.length, mutasi, today }, { categoryName: (id) => names[id] || id });
+    const pid = deps.store.addPending({ kind: 'cash_check', payload_json: JSON.stringify({ source: 'recap', week: week.start }), created_at: D().iso(deps.now()) });
+    const mid = deps.tg.send(deps.chatId, card);
+    deps.store.setPendingMessage(pid, mid);
+    deps.store.setState('recap_pending_id', pid);
+    return { pending: pid, total: stats.total };
+  }
+
+  /** Monday reminder (sent from nudgeCash): once, only while the recap's cash_check is open. */
+  function remind(deps) {
+    const pid = deps.store.context().state.recap_pending_id;
+    const p = pid && deps.store.getPending(pid);
+    if (!p || p.status !== 'open') return false;
+    deps.tg.send(deps.chatId, MSG().recapReminder());
+    return true;
+  }
+
+  return { run, remind };
+})();
+
 // ===== src/Fmt.js =====
 /** Fmt: Rupiah, short dates and HTML escaping for Telegram (DESIGN_SPEC §2). Pure. */
 const Fmt = (() => {
@@ -2059,6 +2302,9 @@ const Store = (() => {
     });
   }
   function pendingByKind(kind) { return Sheets.readAll('Pending').filter((r) => r.kind === kind); }
+  function openPending() { return Sheets.readAll('Pending').filter((r) => r.status === 'open'); }
+  function expirePending(id) { Lock.withLock(() => Sheets.updateBy('Pending', 'id', id, { status: 'expired', resolved_at: DateWib.iso(new Date()) })); }
+  function errorsSince(iso) { const t = Date.parse(iso); return Sheets.readAll('ErrorLog').filter((r) => Date.parse(String(r.at)) >= t); }
   function getPending(id) { return Sheets.readAll('Pending').find((r) => r.id === id) || null; }
   function setPendingMessage(id, mid) { Lock.withLock(() => Sheets.updateBy('Pending', 'id', id, { tg_message_id: mid })); }
   function resolvePending(id, answer) {
@@ -2098,7 +2344,7 @@ const Store = (() => {
   return {
     upsertRule, markVoided, canRestore, rememberCard, cardIds,
     context, setState, bumpCounter, transactionsSince, getTransaction, appendTransactions, updateTransaction,
-    addPending, getPending, pendingByKind, setPendingMessage, resolvePending, logError, inboxSeen, inboxStart, inboxFinish,
+    addPending, getPending, pendingByKind, openPending, expirePending, errorsSince, setPendingMessage, resolvePending, logError, inboxSeen, inboxStart, inboxFinish,
   };
 })();
 
@@ -2163,6 +2409,24 @@ function pollBankEmails() {
   console.log('pollBankEmails', JSON.stringify(r));
   return r;
 }
+
+/** Scheduled jobs (installTriggers). Each logs its result and never throws past ErrorLog. */
+function runJob_(name, flow) {
+  try {
+    const r = flow.run(Object.assign(deps_(), { chatId: Number(Props.get('ALLOWED_CHAT_ID')) }));
+    console.log(name, JSON.stringify(r));
+    return r;
+  } catch (err) {
+    Log.error(name, err.kind || 'exception', err && err.message, '', {});
+    return null;
+  }
+}
+/** Job: Sunday 20:00 WIB. */
+function weeklyRecap() { return runJob_('weeklyRecap', WeeklyRecap); }
+/** Job: daily 09:00 WIB. */
+function healthCheck() { return runJob_('healthCheck', HealthCheck); }
+/** Job: daily 21:00 WIB (also the Monday recap reminder). */
+function nudgeCash() { return runJob_('nudgeCash', NudgeCash); }
 
 /** Telegram webhook. Always returns empty 200; never throws back to Telegram. */
 function doPost(e) {
@@ -2476,10 +2740,72 @@ const Messages = (() => {
     ];
   }
 
+  // ---- Scheduled jobs: WeeklyRecap, nudgeCash, healthCheck (DESIGN_SPEC §4) ----
+  const MON_ = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+  /** "4–10 Des" | "28 Nov–4 Des" | "29 Des 2025–4 Jan 2026" */
+  function weekRange_(start, end) {
+    const [ys, ms, ds] = start.split('-').map(Number);
+    const [ye, me, de] = end.split('-').map(Number);
+    if (ys !== ye) return `${ds} ${MON_[ms - 1]} ${ys}–${de} ${MON_[me - 1]} ${ye}`;
+    if (ms !== me) return `${ds} ${MON_[ms - 1]}–${de} ${MON_[me - 1]}`;
+    return `${ds}–${de} ${MON_[me - 1]}`;
+  }
+  const cashAsk = () => 'Uang di dompet sekarang berapa? Balas angkanya aja, misal 150rb.';
+
+  /**
+   * WeeklyRecap. r = {week:{start,end}, stats, prevTotal, review:number,
+   *   mutasi:[{account, since}] (since = YYYY-MM-DD or ''), today}; opts.categoryName(id).
+   */
+  function weeklyRecap(r, opts) {
+    const F = fmt_();
+    const lines = [`Rekap minggu ini (${weekRange_(r.week.start, r.week.end)})`];
+    lines.push(`Keluar ${F.rupiah(r.stats.total)} (minggu lalu ${F.rupiah(r.prevTotal)})`);
+    if (r.stats.top.length) lines.push(r.stats.top.map((t) => `${F.esc(opts.categoryName(t.category_id))} ${F.rupiah(t.amount)}`).join(' · '));
+    if (r.stats.count) lines.push(`${r.stats.verified} dari ${r.stats.count} transaksi sudah tercatat ✓`);
+    if (r.review) lines.push(`${r.review} hal perlu dicek, buka /review.`);
+    if (r.mutasi.length) {
+      lines.push('', 'Biar saldonya akurat, kirim screenshot mutasi:');
+      lines.push(r.mutasi.map((m) => (m.since ? `${F.esc(m.account)} sejak ${F.dateShort(m.since, r.today)}` : `${F.esc(m.account)} belum pernah`)).join(' · '));
+    }
+    lines.push('', cashAsk());
+    return { text: lines.join('\n') };
+  }
+  /** One reminder when the recap's cash question is still open (APP_FLOW WeeklyRecap step 5). */
+  const recapReminder = () => ({ text: `Pengingat rekap: ${cashAsk().charAt(0).toLowerCase()}${cashAsk().slice(1)}` });
+
+  /** nudgeCash QuestionCard (APP_FLOW AtmWithdrawal step 3). */
+  function cashNudge(pendingId, w, today) {
+    const F = fmt_();
+    return {
+      text: `Kamu tarik tunai ${F.rupiah(w.amount)} tanggal ${F.dateShort(w.txn_date, today)}, tapi belum ada catatan cash. Mau cek dompet sekarang?`,
+      keyboard: [[{ text: 'Cek dompet', callback_data: `p|${pendingId}|0` }, { text: 'Nanti pas rekap', callback_data: `p|${pendingId}|1` }]],
+    };
+  }
+  const cashAskCard = () => ({ text: cashAsk() });
+  const nudgeLater = () => ({ text: 'Oke, nanti aku tanya pas rekap Minggu.' });
+
+  /** AlertMessage per healthCheck alert. a = {kind, n?, errKind?, pct?} */
+  function alert(a) {
+    if (a.kind === 'bca_email') {
+      return { text: 'Sudah 3 hari nggak ada email transaksi BCA. Mungkin forwarding dari Gmail yang terima email BCA putus. Cek Settings → Forwarding di akun itu. Sementara, transaksi BCA bisa lewat screenshot mutasi.' };
+    }
+    if (a.kind === 'llm_quota') return { text: `Pemakaian AI bulan ini sudah ${a.pct}% dari batas. Teks sederhana tetap jalan tanpa AI.` };
+    if (a.kind === 'foreign_rows') {
+      return { text: `Ada ${a.n} baris baru di Sheet yang bukan dari bot ini, mungkin bot lama masih nulis. Pastikan workflow lama sudah diarahkan ke salinan Sheet.` };
+    }
+    const k = String(a.errKind || '');
+    const why = { openai_429: 'OpenAI gagal', openai_5xx: 'OpenAI gagal', telegram_429: 'Kirim ke Telegram gagal', telegram_5xx: 'Kirim ke Telegram gagal', parse_email: 'Email bank nggak kebaca', lock_timeout: 'Sheet sibuk' };
+    const what = why[k] || (/^openai/.test(k) ? 'OpenAI gagal' : `Error ${fmt_().esc(k)}`);
+    const note = k === 'openai_429' ? ' (rate limit)' : '';
+    const tail = /^openai/.test(k) ? ' Pesan yang gagal ada di /review, bisa kamu kirim ulang.' : ' Detailnya ada di tab ErrorLog.';
+    return { text: `${what} ${a.n} kali hari ini${note}.${tail}` };
+  }
+
   return {
     line, confirmCard, mergedCard, amountSuspicious, possibleDuplicate, help, start, noAmount, llmFailed, quotaReached,
     editIgnored, sheetBusy, tooManyItems, dateUnclear, unknownCommand, buttonExpired, alreadyProcessed, notYet, cancelled, setupChecks,
     categoryGroups, categoryList, accountList, ruleLearned, lastList, nothingToUndo,
+    weeklyRecap, recapReminder, cashNudge, cashAskCard, nudgeLater, alert,
     emailBatchCard, rowMenu, selfTransfer, voiceHeading, voiceTooLong, voiceEmpty,
     photoSeen, notTransaction, notRupiah, receiptHeading, ewalletReceipt, paymentMethod, ewalletSkipped, mutasiAccount, mutasiAccountPicked,
     mutasiSummary, incomeType, incomeTypeDone, unreadableRow, skippedRow, INCOME_TYPES,
@@ -2502,6 +2828,7 @@ const Router = (() => {
   const ST = () => (typeof SelfTransfer !== 'undefined' ? SelfTransfer : require('./Flows/SelfTransfer.js').SelfTransfer);
   const VE = () => (typeof VoiceEntry !== 'undefined' ? VoiceEntry : require('./Flows/VoiceEntry.js').VoiceEntry);
   const PE = () => (typeof PhotoEntry !== 'undefined' ? PhotoEntry : require('./Flows/PhotoEntry.js').PhotoEntry);
+  const NC = () => (typeof NudgeCash !== 'undefined' ? NudgeCash : require('./Flows/NudgeCash.js').NudgeCash);
   const MUT = () => (typeof Mutasi !== 'undefined' ? Mutasi : require('./Flows/Mutasi.js').Mutasi);
   const D = () => (typeof DateWib !== 'undefined' ? DateWib : require('./Core/DateWib.js').DateWib);
 
@@ -2550,7 +2877,7 @@ const Router = (() => {
   }
 
   /** Flows that answer QuestionCards (Pending), each returns false for kinds it does not own. */
-  function answerers_() { return [TE(), ST(), PE(), MUT()]; }
+  function answerers_() { return [TE(), ST(), PE(), MUT(), NC()]; }
 
   function callback_(cq, deps) {
     const parts = String(cq.data || '').split('|');
@@ -2682,11 +3009,15 @@ function setupWebhook_() {
 }
 
 /** Time-driven jobs (TECH_SPEC §5 Triggers). Idempotent: replaces this project's own triggers. */
-const JOB_TRIGGERS = ['pollBankEmails'];
+const JOB_TRIGGERS = ['pollBankEmails', 'weeklyRecap', 'healthCheck', 'nudgeCash'];
 function installTriggers() {
   ScriptApp.getProjectTriggers().forEach((t) => {
     if (JOB_TRIGGERS.indexOf(t.getHandlerFunction()) >= 0) ScriptApp.deleteTrigger(t);
   });
   ScriptApp.newTrigger('pollBankEmails').timeBased().everyMinutes(15).create();
-  console.log('Trigger aktif: pollBankEmails tiap 15 menit.');
+  // Hours follow appsscript.json timeZone (Asia/Jakarta = WIB).
+  ScriptApp.newTrigger('weeklyRecap').timeBased().onWeekDay(ScriptApp.WeekDay.SUNDAY).atHour(20).nearMinute(0).create();
+  ScriptApp.newTrigger('healthCheck').timeBased().everyDays(1).atHour(9).nearMinute(0).create();
+  ScriptApp.newTrigger('nudgeCash').timeBased().everyDays(1).atHour(21).nearMinute(0).create();
+  console.log('Trigger aktif: pollBankEmails tiap 15 menit, healthCheck 09:00, nudgeCash 21:00, weeklyRecap Minggu 20:00.');
 }

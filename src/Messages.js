@@ -274,10 +274,72 @@ const Messages = (() => {
     ];
   }
 
+  // ---- Scheduled jobs: WeeklyRecap, nudgeCash, healthCheck (DESIGN_SPEC §4) ----
+  const MON_ = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+  /** "4–10 Des" | "28 Nov–4 Des" | "29 Des 2025–4 Jan 2026" */
+  function weekRange_(start, end) {
+    const [ys, ms, ds] = start.split('-').map(Number);
+    const [ye, me, de] = end.split('-').map(Number);
+    if (ys !== ye) return `${ds} ${MON_[ms - 1]} ${ys}–${de} ${MON_[me - 1]} ${ye}`;
+    if (ms !== me) return `${ds} ${MON_[ms - 1]}–${de} ${MON_[me - 1]}`;
+    return `${ds}–${de} ${MON_[me - 1]}`;
+  }
+  const cashAsk = () => 'Uang di dompet sekarang berapa? Balas angkanya aja, misal 150rb.';
+
+  /**
+   * WeeklyRecap. r = {week:{start,end}, stats, prevTotal, review:number,
+   *   mutasi:[{account, since}] (since = YYYY-MM-DD or ''), today}; opts.categoryName(id).
+   */
+  function weeklyRecap(r, opts) {
+    const F = fmt_();
+    const lines = [`Rekap minggu ini (${weekRange_(r.week.start, r.week.end)})`];
+    lines.push(`Keluar ${F.rupiah(r.stats.total)} (minggu lalu ${F.rupiah(r.prevTotal)})`);
+    if (r.stats.top.length) lines.push(r.stats.top.map((t) => `${F.esc(opts.categoryName(t.category_id))} ${F.rupiah(t.amount)}`).join(' · '));
+    if (r.stats.count) lines.push(`${r.stats.verified} dari ${r.stats.count} transaksi sudah tercatat ✓`);
+    if (r.review) lines.push(`${r.review} hal perlu dicek, buka /review.`);
+    if (r.mutasi.length) {
+      lines.push('', 'Biar saldonya akurat, kirim screenshot mutasi:');
+      lines.push(r.mutasi.map((m) => (m.since ? `${F.esc(m.account)} sejak ${F.dateShort(m.since, r.today)}` : `${F.esc(m.account)} belum pernah`)).join(' · '));
+    }
+    lines.push('', cashAsk());
+    return { text: lines.join('\n') };
+  }
+  /** One reminder when the recap's cash question is still open (APP_FLOW WeeklyRecap step 5). */
+  const recapReminder = () => ({ text: `Pengingat rekap: ${cashAsk().charAt(0).toLowerCase()}${cashAsk().slice(1)}` });
+
+  /** nudgeCash QuestionCard (APP_FLOW AtmWithdrawal step 3). */
+  function cashNudge(pendingId, w, today) {
+    const F = fmt_();
+    return {
+      text: `Kamu tarik tunai ${F.rupiah(w.amount)} tanggal ${F.dateShort(w.txn_date, today)}, tapi belum ada catatan cash. Mau cek dompet sekarang?`,
+      keyboard: [[{ text: 'Cek dompet', callback_data: `p|${pendingId}|0` }, { text: 'Nanti pas rekap', callback_data: `p|${pendingId}|1` }]],
+    };
+  }
+  const cashAskCard = () => ({ text: cashAsk() });
+  const nudgeLater = () => ({ text: 'Oke, nanti aku tanya pas rekap Minggu.' });
+
+  /** AlertMessage per healthCheck alert. a = {kind, n?, errKind?, pct?} */
+  function alert(a) {
+    if (a.kind === 'bca_email') {
+      return { text: 'Sudah 3 hari nggak ada email transaksi BCA. Mungkin forwarding dari Gmail yang terima email BCA putus. Cek Settings → Forwarding di akun itu. Sementara, transaksi BCA bisa lewat screenshot mutasi.' };
+    }
+    if (a.kind === 'llm_quota') return { text: `Pemakaian AI bulan ini sudah ${a.pct}% dari batas. Teks sederhana tetap jalan tanpa AI.` };
+    if (a.kind === 'foreign_rows') {
+      return { text: `Ada ${a.n} baris baru di Sheet yang bukan dari bot ini, mungkin bot lama masih nulis. Pastikan workflow lama sudah diarahkan ke salinan Sheet.` };
+    }
+    const k = String(a.errKind || '');
+    const why = { openai_429: 'OpenAI gagal', openai_5xx: 'OpenAI gagal', telegram_429: 'Kirim ke Telegram gagal', telegram_5xx: 'Kirim ke Telegram gagal', parse_email: 'Email bank nggak kebaca', lock_timeout: 'Sheet sibuk' };
+    const what = why[k] || (/^openai/.test(k) ? 'OpenAI gagal' : `Error ${fmt_().esc(k)}`);
+    const note = k === 'openai_429' ? ' (rate limit)' : '';
+    const tail = /^openai/.test(k) ? ' Pesan yang gagal ada di /review, bisa kamu kirim ulang.' : ' Detailnya ada di tab ErrorLog.';
+    return { text: `${what} ${a.n} kali hari ini${note}.${tail}` };
+  }
+
   return {
     line, confirmCard, mergedCard, amountSuspicious, possibleDuplicate, help, start, noAmount, llmFailed, quotaReached,
     editIgnored, sheetBusy, tooManyItems, dateUnclear, unknownCommand, buttonExpired, alreadyProcessed, notYet, cancelled, setupChecks,
     categoryGroups, categoryList, accountList, ruleLearned, lastList, nothingToUndo,
+    weeklyRecap, recapReminder, cashNudge, cashAskCard, nudgeLater, alert,
     emailBatchCard, rowMenu, selfTransfer, voiceHeading, voiceTooLong, voiceEmpty,
     photoSeen, notTransaction, notRupiah, receiptHeading, ewalletReceipt, paymentMethod, ewalletSkipped, mutasiAccount, mutasiAccountPicked,
     mutasiSummary, incomeType, incomeTypeDone, unreadableRow, skippedRow, INCOME_TYPES,
