@@ -1,7 +1,7 @@
 // In-memory fakes for flow tests (Store / Telegram / OpenAI).
 const categories = require('../fixtures/categories.js');
 
-function makeDeps({ rows = [], rules = [], state = {}, aiResult = null, aiError = null, now = '2026-12-11T13:05:00Z' } = {}) {
+function makeDeps({ rows = [], rules = [], state = {}, aiResult = null, aiError = null, now = '2026-12-11T13:05:00Z', balances = [], unparsed = [] } = {}) {
   const tx = rows.map((r) => Object.assign({}, r));
   const pending = [];
   const sent = [];
@@ -31,6 +31,9 @@ function makeDeps({ rows = [], rules = [], state = {}, aiResult = null, aiError 
     logError: (where, kind, message) => errors.push({ where, kind, message }),
     setState: (k, v) => { stateSet[k] = String(v); },
     pendingByKind: (k) => pending.filter((p) => p.kind === k),
+    openPending: () => pending.filter((p) => p.status === 'open'),
+    balances: () => balances.map((b) => Object.assign({}, b)),
+    unparsedEmails: () => unparsed.slice(),
     inboxFinish: (id, status) => { inboxDone[id] = status; },
     getPending: (id) => pending.find((p) => p.id === id) || null,
     bumpCounter: (k) => { counters[k] = String(Number(counters[k] || 0) + 1); },

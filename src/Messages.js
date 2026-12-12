@@ -274,6 +274,67 @@ const Messages = (() => {
     ];
   }
 
+
+  // ---- /balance, /summary, /review, CashCheck ----
+  const MONTHS = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
+  const monthLabel_ = (ym) => `${MONTHS[Number(ym.slice(5, 7)) - 1]} ${ym.slice(0, 4)}`;
+  const signed_ = (n) => (n < 0 ? '−' : '') + fmt_().rupiah(n);
+
+  /** /balance. b = Report.balances() */
+  function balanceCard(b) {
+    const F = fmt_();
+    const lines = ['Saldo sekarang'];
+    if (b.liquid.length) lines.push(`Liquid: ${signed_(b.liquidTotal)}`, ...b.liquid.map((a) => `• ${F.esc(a.account)} ${signed_(a.balance)}`));
+    if (b.nonLiquid.length) lines.push(`Non-liquid: ${signed_(b.nonLiquidTotal)}`, ...b.nonLiquid.map((a) => `• ${F.esc(a.account)} ${signed_(a.balance)}`));
+    return { text: lines.join('\n') };
+  }
+  /** /summary. s = Report.summarize(), opts.categoryName */
+  function summaryCard(ym, s, opts) {
+    const F = fmt_();
+    if (!s.count) return { text: `Belum ada transaksi di ${monthLabel_(ym)}.` };
+    const lines = [`Ringkasan ${monthLabel_(ym)}`, `Keluar ${F.rupiah(s.expense)} · Masuk ${F.rupiah(s.income)}`];
+    s.byCategory.forEach((c) => lines.push(`• ${F.esc(opts.categoryName(c.category_id))} ${F.rupiah(c.amount)}`));
+    if (s.rest.count) lines.push(`• Lainnya (${s.rest.count} kategori) ${F.rupiah(s.rest.amount)}`);
+    return { text: lines.join('\n') };
+  }
+  const summaryBadMonth = () => ({ text: 'Format bulannya YYYY-MM, misal /summary 2026-11.' });
+
+  /** CashCheck */
+  const cashUsage = () => ({ text: 'Tulis uang di dompet sekarang, contoh /cash 150rb.' });
+  const cashMatch = () => ({ text: 'Pas! Saldo cash sudah sesuai.' });
+  const cashNoAccount = () => ({ text: 'Akun Cash nggak ada di tab Accounts, jadi belum bisa aku cek.' });
+  const cashHeading = (recorded, counted) => `Cash tercatat ${signed_(recorded)}, di dompet ${fmt_().rupiah(counted)}.`;
+  function cashBigDiff(pendingId, amount) {
+    return {
+      text: `Selisih cash ${fmt_().rupiah(amount)}, lumayan besar. Ada tarik tunai atau belanja besar yang belum dicatat?`,
+      keyboard: [[{ text: 'Catat sebagai selisih', callback_data: `p|${pendingId}|0` }, { text: 'Aku catat dulu', callback_data: `p|${pendingId}|1` }]],
+    };
+  }
+  const cashLater = () => ({ text: 'Oke, catat dulu yang lupa, nanti kirim /cash lagi.' });
+  const cashAdjustmentNote = () => 'Cash count adjustment';
+
+  /** /review */
+  const reviewEmpty = () => ({ text: 'Nggak ada yang perlu dicek. Aman.' });
+  /** total items, shown cards limit, unparsed = [{bank, subject, at}], today */
+  function reviewHeader(total, shown, unparsed, today) {
+    const F = fmt_();
+    const lines = [`Ada ${total} hal perlu dicek:`];
+    unparsed.forEach((u) => lines.push(`• Email ${F.esc(u.bank || 'bank')} format baru, belum bisa aku baca: "${F.esc(String(u.subject || '').slice(0, 60))}" (${F.dateShort(String(u.at).slice(0, 10), today)}). Catat manual kalau perlu.`));
+    if (shown < total - unparsed.length) lines.push(`Aku tampilkan ${shown} dulu. Sisanya muncul lagi di /review setelah ini beres.`);
+    return { text: lines.join('\n') };
+  }
+  /** Flagged row card: [Ganti kategori] [Sudah benar]. */
+  function reviewFlagged(row, opts) {
+    const head = row.flag === 'others_uncat' ? 'Kategorinya belum pasti:' : 'Perlu dicek:';
+    const btns = [];
+    if (row.type !== 'transfer') btns.push({ text: 'Ganti kategori', callback_data: `c|${row.id}` });
+    btns.push({ text: 'Sudah benar', callback_data: `rv|${row.id}` });
+    return { text: `${head}\n${line(row, opts)}`, keyboard: [btns] };
+  }
+  const reviewChecked = (row, opts) => ({ text: `Oke, sudah dicek: ${line(row, opts)}` });
+  const reviewCashAsk = () => ({ text: 'Uang di dompet sekarang berapa? Balas angkanya aja, misal 150rb.' });
+  const withHeading = (heading, card) => (heading ? Object.assign({}, card, { text: `${heading}\n${card.text}` }) : card);
+
   return {
     line, confirmCard, mergedCard, amountSuspicious, possibleDuplicate, help, start, noAmount, llmFailed, quotaReached,
     editIgnored, sheetBusy, tooManyItems, dateUnclear, unknownCommand, buttonExpired, alreadyProcessed, notYet, cancelled, setupChecks,
@@ -281,6 +342,8 @@ const Messages = (() => {
     emailBatchCard, rowMenu, selfTransfer, voiceHeading, voiceTooLong, voiceEmpty,
     photoSeen, notTransaction, notRupiah, receiptHeading, ewalletReceipt, paymentMethod, ewalletSkipped, mutasiAccount, mutasiAccountPicked,
     mutasiSummary, incomeType, incomeTypeDone, unreadableRow, skippedRow, INCOME_TYPES,
+    balanceCard, summaryCard, summaryBadMonth, cashUsage, cashMatch, cashNoAccount, cashHeading, cashBigDiff, cashLater,
+    cashAdjustmentNote, reviewEmpty, reviewHeader, reviewFlagged, reviewChecked, reviewCashAsk, withHeading,
   };
 })();
 

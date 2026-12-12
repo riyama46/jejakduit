@@ -691,6 +691,66 @@ const Merchant = (() => {
   return { normalize };
 })();
 
+// ===== src/Core/Report.js =====
+/**
+ * Report: numbers behind /summary, /balance and CashCheck (APP_FLOW Flow: Commands, CashCheck). Pure.
+ */
+const Report = (() => {
+  const TOP = 8;
+  const BIG_CASH_DIFF = 200000;
+  const truthy_ = (v) => v === true || String(v).toUpperCase() === 'TRUE';
+  const num_ = (v) => Math.round(Number(v) || 0);
+
+  /** '' -> month of today; 'YYYY-MM' / 'YYYY-M' -> 'YYYY-MM'; anything else -> null. */
+  function monthArg(arg, today) {
+    const s = String(arg || '').trim();
+    if (!s) return String(today).slice(0, 7);
+    const m = s.match(/^(\d{4})-(\d{1,2})$/);
+    if (!m || Number(m[2]) < 1 || Number(m[2]) > 12) return null;
+    return `${m[1]}-${m[2].padStart(2, '0')}`;
+  }
+
+  /**
+   * Month summary: ok rows only, transfers excluded.
+   * @return {{expense:number, income:number, byCategory:{category_id,amount}[], rest:{count,amount}, count:number}}
+   */
+  function summarize(rows, ym) {
+    let expense = 0; let income = 0; let count = 0;
+    const per = {};
+    rows.forEach((r) => {
+      if (r.status !== 'ok' || String(r.txn_date).slice(0, 7) !== ym) return;
+      const amt = num_(r.amount);
+      if (r.type === 'expense') {
+        expense += amt; count++;
+        const k = r.category_id || 'others';
+        per[k] = (per[k] || 0) + amt;
+      } else if (r.type === 'income') { income += amt; count++; }
+    });
+    const sorted = Object.keys(per).map((k) => ({ category_id: k, amount: per[k] })).sort((a, b) => b.amount - a.amount);
+    const tail = sorted.slice(TOP);
+    return { expense, income, byCategory: sorted.slice(0, TOP), rest: { count: tail.length, amount: tail.reduce((s, x) => s + x.amount, 0) }, count };
+  }
+
+  /** Accounts rows -> liquid / non-liquid lists with totals (balances come from the Sheet formula). */
+  function balances(accounts) {
+    const out = { liquid: [], nonLiquid: [], liquidTotal: 0, nonLiquidTotal: 0 };
+    accounts.forEach((a) => {
+      if (!a.account) return;
+      const item = { account: String(a.account), balance: num_(a.balance) };
+      if (truthy_(a.liquid)) { out.liquid.push(item); out.liquidTotal += item.balance; } else { out.nonLiquid.push(item); out.nonLiquidTotal += item.balance; }
+    });
+    return out;
+  }
+
+  /** diff = recorded − counted. > 0 -> expense, < 0 -> income; big when |diff| > Rp200.000. */
+  function cashDiff(recorded, counted) {
+    const diff = num_(recorded) - num_(counted);
+    return { diff, type: diff > 0 ? 'expense' : diff < 0 ? 'income' : null, amount: Math.abs(diff), big: Math.abs(diff) > BIG_CASH_DIFF };
+  }
+
+  return { monthArg, summarize, balances, cashDiff, BIG_CASH_DIFF };
+})();
+
 // ===== src/Flows/AccountChange.js =====
 /** AccountPicker: [Akun] -> pick account -> row updated -> ConfirmCard edited in place. */
 const AccountChange = (() => {
@@ -783,6 +843,106 @@ const Cards = (() => {
   return { idsFromKeyboard, opts, remember, restore, menu };
 })();
 
+// ===== src/Flows/CashCheck.js =====
+/**
+ * Flow CashCheck (APP_FLOW): /cash <angka>, a bare number answering an open cash_check Pending
+ * (WeeklyRecap / [Cek dompet]), and the cash_big_diff QuestionCard.
+ * diff = Cash balance in Accounts (formula) − money in the wallet; > 0 expense, < 0 income,
+ * category unrecorded-cash, source adjustment. |diff| > Rp200.000 asks first.
+ */
+const CashCheck = (() => {
+  const MSG = () => (typeof Messages !== 'undefined' ? Messages : require('../Messages.js').Messages);
+  const LG = () => (typeof Ledger !== 'undefined' ? Ledger : require('./Ledger.js').Ledger);
+  const RP = () => (typeof Report !== 'undefined' ? Report : require('../Core/Report.js').Report);
+  const AM = () => (typeof Amount !== 'undefined' ? Amount : require('../Core/Amount.js').Amount);
+  const D = () => (typeof DateWib !== 'undefined' ? DateWib : require('../Core/DateWib.js').DateWib);
+  const CASH = 'Cash';
+
+  /** "150rb" -> 150000, "0" -> 0, anything else -> null. */
+  function parseCount(text) {
+    const s = String(text || '').trim();
+    if (/^(rp\.?\s*)?0+$/i.test(s)) return 0;
+    const r = AM().parse(s);
+    return r ? r.amount : null;
+  }
+
+  function recordedCash_(deps) {
+    const acc = deps.store.balances().find((a) => String(a.account) === CASH);
+    return acc ? Math.round(Number(acc.balance) || 0) : null;
+  }
+
+  function adjustmentRow_(d, src, deps) {
+    const now = deps.now();
+    return {
+      inbox_update_id: src.update_id ? String(src.update_id) : '', batch_id: src.update_id ? 'B' + src.update_id : '',
+      created_at: D().iso(now), txn_date: D().ymd(now), txn_time: D().hm(now),
+      type: d.type, amount: d.amount, account: CASH, to_account: '', category_id: 'unrecorded-cash', nature: '',
+      merchant: '', note: MSG().cashAdjustmentNote(), items: 0, receipt_total: '', irregular: false,
+      source: 'adjustment', recurring_id: '', raw_input: String(src.text || '').slice(0, 500), tg_file_id: '',
+      confidence: 1, status: 'ok', ref_no: '', verified: false, verified_at: '', verified_by: '', flag: '', email_msg_id: '',
+    };
+  }
+
+  /** Write the adjustment and return the card (heading + ConfirmCard), or Pas when diff is 0. */
+  function write_(recorded, counted, src, deps) {
+    const d = RP().cashDiff(recorded, counted);
+    if (!d.type) return MSG().cashMatch();
+    const written = deps.store.appendTransactions([adjustmentRow_(d, src, deps)]);
+    const o = LG().opts(deps.store.context(), D().ymd(deps.now()));
+    return MSG().withHeading(MSG().cashHeading(recorded, counted), MSG().confirmCard(written, o));
+  }
+
+  /**
+   * Compare the wallet with the recorded Cash balance. src = {update_id, text} of the message.
+   * Resolves every open cash_check Pending with answer = counted.
+   */
+  function check(counted, chatId, deps, src) {
+    deps.store.openPending().filter((p) => p.kind === 'cash_check').forEach((p) => deps.store.resolvePending(p.id, String(counted)));
+    const recorded = recordedCash_(deps);
+    if (recorded === null) { deps.tg.send(chatId, MSG().cashNoAccount()); return { status: 'done' }; }
+    const d = RP().cashDiff(recorded, counted);
+    if (d.big) {
+      LG().ask('cash_big_diff', { counted, recorded, amount: d.amount, update_id: (src && src.update_id) || '', text: (src && src.text) || '' }, chatId, deps,
+        (pid) => MSG().cashBigDiff(pid, d.amount));
+      return { status: 'done' };
+    }
+    deps.tg.send(chatId, write_(recorded, counted, src || {}, deps));
+    return { status: 'done' };
+  }
+
+  /** /cash <angka> */
+  function command(msg, deps) {
+    const arg = String(msg.text).trim().split(/\s+/).slice(1).join(' ');
+    const counted = parseCount(arg);
+    if (counted === null) { deps.tg.send(msg.chat_id, MSG().cashUsage()); return { status: 'done' }; }
+    return check(counted, msg.chat_id, deps, msg);
+  }
+
+  /** TextEntry step 3: a bare number while a cash_check Pending is open. @return result or null */
+  function textAnswer(msg, deps) {
+    const counted = parseCount(msg.text);
+    if (counted === null) return null;
+    if (!deps.store.openPending().some((p) => p.kind === 'cash_check')) return null;
+    return check(counted, msg.chat_id, deps, msg);
+  }
+
+  /** cash_big_diff: 0 = record as difference (recomputed against the current balance), 1 = record the missing ones first. */
+  function answer(pending, option, cb, deps) {
+    if (pending.kind !== 'cash_big_diff') return false;
+    if (pending.status !== 'open') { deps.tg.answerCallback(cb.callback_id, MSG().alreadyProcessed()); return true; }
+    const p = LG().parseJson(pending.payload_json, {});
+    deps.store.resolvePending(pending.id, String(option));
+    deps.tg.answerCallback(cb.callback_id, '');
+    if (option !== 0) { deps.tg.edit(cb.chat_id, cb.message_id, MSG().cashLater()); return true; }
+    const recorded = recordedCash_(deps);
+    if (recorded === null) { deps.tg.edit(cb.chat_id, cb.message_id, MSG().cashNoAccount()); return true; }
+    deps.tg.edit(cb.chat_id, cb.message_id, write_(recorded, Number(p.counted) || 0, { update_id: p.update_id, text: p.text }, deps));
+    return true;
+  }
+
+  return { parseCount, check, command, textAnswer, answer };
+})();
+
 // ===== src/Flows/CategoryLearn.js =====
 /**
  * Flow CategoryLearn (APP_FLOW): [Kategori] -> CategoryPicker (group, then category)
@@ -840,11 +1000,24 @@ const CategoryLearn = (() => {
 })();
 
 // ===== src/Flows/Commands.js =====
-/** Flow Commands (APP_FLOW). This build: /start, /help, /undo, /last. Others answer "not yet" until their flows land. */
+/** Flow Commands (APP_FLOW): /start, /help, /undo, /last, /balance, /summary, /review, /cash. */
 const Commands = (() => {
   const MSG = () => (typeof Messages !== 'undefined' ? Messages : require('../Messages.js').Messages);
   const UNDO = () => (typeof Undo !== 'undefined' ? Undo : require('./Undo.js').Undo);
-  const KNOWN = ['balance', 'summary', 'review', 'cash'];
+  const RV = () => (typeof Review !== 'undefined' ? Review : require('./Review.js').Review);
+  const CC = () => (typeof CashCheck !== 'undefined' ? CashCheck : require('./CashCheck.js').CashCheck);
+  const RP = () => (typeof Report !== 'undefined' ? Report : require('../Core/Report.js').Report);
+  const LG = () => (typeof Ledger !== 'undefined' ? Ledger : require('./Ledger.js').Ledger);
+  const D = () => (typeof DateWib !== 'undefined' ? DateWib : require('../Core/DateWib.js').DateWib);
+
+  function summary_(msg, deps) {
+    const today = D().ymd(deps.now());
+    const ym = RP().monthArg(String(msg.text).trim().split(/\s+/)[1] || '', today);
+    if (!ym) { deps.tg.send(msg.chat_id, MSG().summaryBadMonth()); return { status: 'done' }; }
+    const s = RP().summarize(deps.store.transactionsSince(ym + '-01'), ym);
+    deps.tg.send(msg.chat_id, MSG().summaryCard(ym, s, LG().opts(deps.store.context(), today)));
+    return { status: 'done' };
+  }
 
   function handle(msg, deps) {
     const cmd = String(msg.text).trim().split(/\s+/)[0].slice(1).replace(/@.*$/, '').toLowerCase();
@@ -861,8 +1034,14 @@ const Commands = (() => {
       return UNDO().last(msg, deps, Number(String(msg.text).trim().split(/\s+/)[1]) || 5);
     } else if (cmd === 'help') {
       deps.tg.send(msg.chat_id, MSG().help());
-    } else if (KNOWN.indexOf(cmd) >= 0) {
-      deps.tg.send(msg.chat_id, { text: MSG().notYet() });
+    } else if (cmd === 'balance') {
+      deps.tg.send(msg.chat_id, MSG().balanceCard(RP().balances(deps.store.balances())));
+    } else if (cmd === 'summary') {
+      return summary_(msg, deps);
+    } else if (cmd === 'review') {
+      return RV().command(msg, deps);
+    } else if (cmd === 'cash') {
+      return CC().command(msg, deps);
     } else {
       deps.tg.send(msg.chat_id, MSG().unknownCommand());
     }
@@ -1279,6 +1458,97 @@ const PhotoEntry = (() => {
   return { handle, answer };
 })();
 
+// ===== src/Flows/Review.js =====
+/**
+ * /review (APP_FLOW Flow: Commands): open Pending + rows with a flag + unparsed bank emails,
+ * each shown as a QuestionCard (re-sent; the Pending keeps pointing at the newest card).
+ * Callback rv|<txnId> = [Sudah benar] on a flagged row: clears the flag.
+ */
+const Review = (() => {
+  const MSG = () => (typeof Messages !== 'undefined' ? Messages : require('../Messages.js').Messages);
+  const LG = () => (typeof Ledger !== 'undefined' ? Ledger : require('./Ledger.js').Ledger);
+  const D = () => (typeof DateWib !== 'undefined' ? DateWib : require('../Core/DateWib.js').DateWib);
+  const MAX_CARDS = 8;
+  /** Flags that mean "already checked", not "needs a look". */
+  const DONE_FLAGS = ['amount_checked'];
+  const tid_ = (r) => Number(String(r.id).slice(1)) || 0;
+
+  /** QuestionCard for an open Pending, rebuilt from its payload. null = cannot show (unknown kind / data gone). */
+  function pendingCard_(p, deps, o) {
+    const pl = LG().parseJson(p.payload_json, {});
+    const M = MSG();
+    const c = pl.candidate;
+    switch (p.kind) {
+      case 'amount_suspicious': return c ? M.amountSuspicious(p.id, c.amount) : null;
+      case 'possible_duplicate': {
+        const matches = (pl.match_ids || []).map((id) => deps.store.getTransaction(id)).filter((r) => r && r.status === 'ok');
+        return c ? M.withHeading(pl.heading, M.possibleDuplicate(p.id, c, matches, o)) : null;
+      }
+      case 'self_transfer_target': case 'self_transfer_source':
+        return c ? M.selfTransfer(p.id, c, pl.options || [], pl.side) : null;
+      case 'ewallet_receipt': return c ? M.withHeading(pl.heading, M.ewalletReceipt(p.id, 'e-wallet')) : null;
+      case 'payment_method': return c ? M.withHeading(pl.heading, M.paymentMethod(p.id, c.amount, pl.options || [])) : null;
+      case 'income_type': {
+        const row = deps.store.getTransaction(pl.txn_id || p.txn_id);
+        return row && row.status === 'ok' ? M.incomeType(p.id, row) : null;
+      }
+      case 'mutasi_account': return M.mutasiAccount(p.id, pl.options || []);
+      case 'unreadable_row': return M.unreadableRow(p.id, pl.raw);
+      case 'cash_big_diff': return M.cashBigDiff(p.id, pl.amount);
+      case 'cash_check': return M.reviewCashAsk();
+      default: return null;
+    }
+  }
+
+  function command(msg, deps) {
+    const ctx = deps.store.context();
+    const today = D().ymd(deps.now());
+    const o = LG().opts(ctx, today);
+    const pend = deps.store.openPending().map((p) => ({ p, card: pendingCard_(p, deps, o) })).filter((x) => x.card);
+    const pendingTxn = {};
+    pend.forEach((x) => { const t = x.p.txn_id || LG().parseJson(x.p.payload_json, {}).txn_id; if (t) pendingTxn[t] = true; });
+    const flagged = deps.store.transactionsSince('0000-00-00')
+      .filter((r) => r.status === 'ok' && r.flag && DONE_FLAGS.indexOf(r.flag) < 0 && !pendingTxn[r.id])
+      .sort((a, b) => tid_(a) - tid_(b));
+    const unparsed = deps.store.unparsedEmails ? deps.store.unparsedEmails() : [];
+
+    const items = pend.length + flagged.length;
+    const total = items + unparsed.length;
+    if (!total) { deps.tg.send(msg.chat_id, MSG().reviewEmpty()); return { status: 'done' }; }
+    const shown = Math.min(items, MAX_CARDS);
+    deps.tg.send(msg.chat_id, MSG().reviewHeader(total, shown, unparsed, today));
+
+    let left = shown;
+    pend.slice(0, left).forEach((x) => {
+      const mid = deps.tg.send(msg.chat_id, x.card);
+      if (x.card.keyboard) deps.store.setPendingMessage(x.p.id, mid);
+    });
+    left -= Math.min(pend.length, left);
+    flagged.slice(0, left).forEach((r) => {
+      if (r.flag === 'ask_income') {
+        LG().ask('income_type', { txn_id: r.id, sender: r.merchant || '' }, msg.chat_id, deps, (pid) => MSG().incomeType(pid, r));
+      } else {
+        deps.tg.send(msg.chat_id, MSG().reviewFlagged(r, o));
+      }
+    });
+    return { status: 'done' };
+  }
+
+  /** rv|<txnId>: [Sudah benar]. */
+  function handle(parts, cb, deps) {
+    if (parts[0] !== 'rv') return false;
+    const row = deps.store.getTransaction(parts[1]);
+    if (!row || row.status !== 'ok' || !row.flag) { deps.tg.answerCallback(cb.callback_id, MSG().alreadyProcessed()); return true; }
+    deps.store.updateTransaction(row.id, { flag: '' });
+    const o = LG().opts(deps.store.context(), D().ymd(deps.now()));
+    deps.tg.edit(cb.chat_id, cb.message_id, MSG().reviewChecked(Object.assign({}, row, { flag: '' }), o));
+    deps.tg.answerCallback(cb.callback_id, '');
+    return true;
+  }
+
+  return { command, handle };
+})();
+
 // ===== src/Flows/SelfTransfer.js =====
 /**
  * Flow SelfTransfer (APP_FLOW): which of Pal's accounts a transfer went to (or came from).
@@ -1340,7 +1610,7 @@ const SelfTransfer = (() => {
 /**
  * Flow TextEntry (APP_FLOW §3 "Catat dari teks"), steps 4–10, plus the answers to its
  * QuestionCards (amount_suspicious, possible_duplicate).
- * Router has already done steps 1–3 (auth, Inbox dedup, commands).
+ * Router has already done steps 1–2 (auth, Inbox dedup, commands); step 3 hands a bare number to CashCheck.
  * All IO goes through deps = {store, tg, ai, now} so the flow is testable in Node.
  */
 const TextEntry = (() => {
@@ -1351,6 +1621,7 @@ const TextEntry = (() => {
   const DD = () => (typeof Dedup !== 'undefined' ? Dedup : require('../Core/Dedup.js').Dedup);
   const LG = () => (typeof Ledger !== 'undefined' ? Ledger : require('./Ledger.js').Ledger);
   const MSG = () => (typeof Messages !== 'undefined' ? Messages : require('../Messages.js').Messages);
+  const CC = () => (typeof CashCheck !== 'undefined' ? CashCheck : require('./CashCheck.js').CashCheck);
 
   const TYPES = ['expense', 'income', 'transfer'];
 
@@ -1433,6 +1704,11 @@ const TextEntry = (() => {
    * @return {{status:'done'|'error', error?:string}}
    */
   function handle(msg, deps0) {
+    // Step 3: a bare number answers an open cash_check Pending (flow CashCheck). Typed text only.
+    if (!msg.source) {
+      const cash = CC().textAnswer(msg, deps0);
+      if (cash) return cash;
+    }
     const deps = withHeading_(msg, deps0);
     const ctx = deps.store.context();
     const today = D().ymd(D().fromUnix(msg.date));
@@ -2059,6 +2335,18 @@ const Store = (() => {
     });
   }
   function pendingByKind(kind) { return Sheets.readAll('Pending').filter((r) => r.kind === kind); }
+  function openPending() { return Sheets.readAll('Pending').filter((r) => r.status === 'open'); }
+  /** Accounts rows {account, balance, liquid}; balance is the Sheet formula, never computed here. */
+  function balances() { return Sheets.readAll('Accounts').map((a) => ({ account: a.account, balance: a.balance, liquid: a.liquid })); }
+  /** EmailIngest parse failures (ErrorLog kind parse_email) of the last 7 days: [{bank, subject, at}]. */
+  function unparsedEmails() {
+    const since = DateWib.iso(new Date(Date.now() - 7 * 86400000));
+    return Sheets.readAll('ErrorLog').filter((r) => r.kind === 'parse_email' && String(r.at) >= since).map((r) => {
+      let c = {};
+      try { c = JSON.parse(r.context_json || '{}'); } catch (e) { c = {}; }
+      return { bank: String(r.message || '').split(' ')[0], subject: c.subject || '', at: String(r.at) };
+    });
+  }
   function getPending(id) { return Sheets.readAll('Pending').find((r) => r.id === id) || null; }
   function setPendingMessage(id, mid) { Lock.withLock(() => Sheets.updateBy('Pending', 'id', id, { tg_message_id: mid })); }
   function resolvePending(id, answer) {
@@ -2098,7 +2386,7 @@ const Store = (() => {
   return {
     upsertRule, markVoided, canRestore, rememberCard, cardIds,
     context, setState, bumpCounter, transactionsSince, getTransaction, appendTransactions, updateTransaction,
-    addPending, getPending, pendingByKind, setPendingMessage, resolvePending, logError, inboxSeen, inboxStart, inboxFinish,
+    addPending, getPending, pendingByKind, openPending, balances, unparsedEmails, setPendingMessage, resolvePending, logError, inboxSeen, inboxStart, inboxFinish,
   };
 })();
 
@@ -2476,6 +2764,67 @@ const Messages = (() => {
     ];
   }
 
+
+  // ---- /balance, /summary, /review, CashCheck ----
+  const MONTHS = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
+  const monthLabel_ = (ym) => `${MONTHS[Number(ym.slice(5, 7)) - 1]} ${ym.slice(0, 4)}`;
+  const signed_ = (n) => (n < 0 ? '−' : '') + fmt_().rupiah(n);
+
+  /** /balance. b = Report.balances() */
+  function balanceCard(b) {
+    const F = fmt_();
+    const lines = ['Saldo sekarang'];
+    if (b.liquid.length) lines.push(`Liquid: ${signed_(b.liquidTotal)}`, ...b.liquid.map((a) => `• ${F.esc(a.account)} ${signed_(a.balance)}`));
+    if (b.nonLiquid.length) lines.push(`Non-liquid: ${signed_(b.nonLiquidTotal)}`, ...b.nonLiquid.map((a) => `• ${F.esc(a.account)} ${signed_(a.balance)}`));
+    return { text: lines.join('\n') };
+  }
+  /** /summary. s = Report.summarize(), opts.categoryName */
+  function summaryCard(ym, s, opts) {
+    const F = fmt_();
+    if (!s.count) return { text: `Belum ada transaksi di ${monthLabel_(ym)}.` };
+    const lines = [`Ringkasan ${monthLabel_(ym)}`, `Keluar ${F.rupiah(s.expense)} · Masuk ${F.rupiah(s.income)}`];
+    s.byCategory.forEach((c) => lines.push(`• ${F.esc(opts.categoryName(c.category_id))} ${F.rupiah(c.amount)}`));
+    if (s.rest.count) lines.push(`• Lainnya (${s.rest.count} kategori) ${F.rupiah(s.rest.amount)}`);
+    return { text: lines.join('\n') };
+  }
+  const summaryBadMonth = () => ({ text: 'Format bulannya YYYY-MM, misal /summary 2026-11.' });
+
+  /** CashCheck */
+  const cashUsage = () => ({ text: 'Tulis uang di dompet sekarang, contoh /cash 150rb.' });
+  const cashMatch = () => ({ text: 'Pas! Saldo cash sudah sesuai.' });
+  const cashNoAccount = () => ({ text: 'Akun Cash nggak ada di tab Accounts, jadi belum bisa aku cek.' });
+  const cashHeading = (recorded, counted) => `Cash tercatat ${signed_(recorded)}, di dompet ${fmt_().rupiah(counted)}.`;
+  function cashBigDiff(pendingId, amount) {
+    return {
+      text: `Selisih cash ${fmt_().rupiah(amount)}, lumayan besar. Ada tarik tunai atau belanja besar yang belum dicatat?`,
+      keyboard: [[{ text: 'Catat sebagai selisih', callback_data: `p|${pendingId}|0` }, { text: 'Aku catat dulu', callback_data: `p|${pendingId}|1` }]],
+    };
+  }
+  const cashLater = () => ({ text: 'Oke, catat dulu yang lupa, nanti kirim /cash lagi.' });
+  const cashAdjustmentNote = () => 'Cash count adjustment';
+
+  /** /review */
+  const reviewEmpty = () => ({ text: 'Nggak ada yang perlu dicek. Aman.' });
+  /** total items, shown cards limit, unparsed = [{bank, subject, at}], today */
+  function reviewHeader(total, shown, unparsed, today) {
+    const F = fmt_();
+    const lines = [`Ada ${total} hal perlu dicek:`];
+    unparsed.forEach((u) => lines.push(`• Email ${F.esc(u.bank || 'bank')} format baru, belum bisa aku baca: "${F.esc(String(u.subject || '').slice(0, 60))}" (${F.dateShort(String(u.at).slice(0, 10), today)}). Catat manual kalau perlu.`));
+    if (shown < total - unparsed.length) lines.push(`Aku tampilkan ${shown} dulu. Sisanya muncul lagi di /review setelah ini beres.`);
+    return { text: lines.join('\n') };
+  }
+  /** Flagged row card: [Ganti kategori] [Sudah benar]. */
+  function reviewFlagged(row, opts) {
+    const head = row.flag === 'others_uncat' ? 'Kategorinya belum pasti:' : 'Perlu dicek:';
+    const btns = [];
+    if (row.type !== 'transfer') btns.push({ text: 'Ganti kategori', callback_data: `c|${row.id}` });
+    btns.push({ text: 'Sudah benar', callback_data: `rv|${row.id}` });
+    return { text: `${head}\n${line(row, opts)}`, keyboard: [btns] };
+  }
+  const reviewChecked = (row, opts) => ({ text: `Oke, sudah dicek: ${line(row, opts)}` });
+  const reviewCashAsk = () => ({ text: 'Uang di dompet sekarang berapa? Balas angkanya aja, misal 150rb.' });
+  const withHeading = (heading, card) => (heading ? Object.assign({}, card, { text: `${heading}\n${card.text}` }) : card);
+
   return {
     line, confirmCard, mergedCard, amountSuspicious, possibleDuplicate, help, start, noAmount, llmFailed, quotaReached,
     editIgnored, sheetBusy, tooManyItems, dateUnclear, unknownCommand, buttonExpired, alreadyProcessed, notYet, cancelled, setupChecks,
@@ -2483,6 +2832,8 @@ const Messages = (() => {
     emailBatchCard, rowMenu, selfTransfer, voiceHeading, voiceTooLong, voiceEmpty,
     photoSeen, notTransaction, notRupiah, receiptHeading, ewalletReceipt, paymentMethod, ewalletSkipped, mutasiAccount, mutasiAccountPicked,
     mutasiSummary, incomeType, incomeTypeDone, unreadableRow, skippedRow, INCOME_TYPES,
+    balanceCard, summaryCard, summaryBadMonth, cashUsage, cashMatch, cashNoAccount, cashHeading, cashBigDiff, cashLater,
+    cashAdjustmentNote, reviewEmpty, reviewHeader, reviewFlagged, reviewChecked, reviewCashAsk, withHeading,
   };
 })();
 
@@ -2503,6 +2854,8 @@ const Router = (() => {
   const VE = () => (typeof VoiceEntry !== 'undefined' ? VoiceEntry : require('./Flows/VoiceEntry.js').VoiceEntry);
   const PE = () => (typeof PhotoEntry !== 'undefined' ? PhotoEntry : require('./Flows/PhotoEntry.js').PhotoEntry);
   const MUT = () => (typeof Mutasi !== 'undefined' ? Mutasi : require('./Flows/Mutasi.js').Mutasi);
+  const CC = () => (typeof CashCheck !== 'undefined' ? CashCheck : require('./Flows/CashCheck.js').CashCheck);
+  const RV = () => (typeof Review !== 'undefined' ? Review : require('./Flows/Review.js').Review);
   const D = () => (typeof DateWib !== 'undefined' ? DateWib : require('./Core/DateWib.js').DateWib);
 
   function kindOf_(m) {
@@ -2550,7 +2903,7 @@ const Router = (() => {
   }
 
   /** Flows that answer QuestionCards (Pending), each returns false for kinds it does not own. */
-  function answerers_() { return [TE(), ST(), PE(), MUT()]; }
+  function answerers_() { return [TE(), ST(), PE(), MUT(), CC()]; }
 
   function callback_(cq, deps) {
     const parts = String(cq.data || '').split('|');
@@ -2567,6 +2920,7 @@ const Router = (() => {
     else if (op === 'a' || op === 'as' || op === 'x') handled = AC().handle(parts, cb, deps);
     else if (op === 'u' || op === 'ur') handled = UN().handle(parts, cb, deps);
     else if (op === 'm') handled = CARDS().menu(parts, cb, deps);
+    else if (op === 'rv') handled = RV().handle(parts, cb, deps);
     if (!handled) deps.tg.answerCallback(cq.id, MSG().buttonExpired());
     return 'done';
   }

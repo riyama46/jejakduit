@@ -61,6 +61,18 @@ const Store = (() => {
     });
   }
   function pendingByKind(kind) { return Sheets.readAll('Pending').filter((r) => r.kind === kind); }
+  function openPending() { return Sheets.readAll('Pending').filter((r) => r.status === 'open'); }
+  /** Accounts rows {account, balance, liquid}; balance is the Sheet formula, never computed here. */
+  function balances() { return Sheets.readAll('Accounts').map((a) => ({ account: a.account, balance: a.balance, liquid: a.liquid })); }
+  /** EmailIngest parse failures (ErrorLog kind parse_email) of the last 7 days: [{bank, subject, at}]. */
+  function unparsedEmails() {
+    const since = DateWib.iso(new Date(Date.now() - 7 * 86400000));
+    return Sheets.readAll('ErrorLog').filter((r) => r.kind === 'parse_email' && String(r.at) >= since).map((r) => {
+      let c = {};
+      try { c = JSON.parse(r.context_json || '{}'); } catch (e) { c = {}; }
+      return { bank: String(r.message || '').split(' ')[0], subject: c.subject || '', at: String(r.at) };
+    });
+  }
   function getPending(id) { return Sheets.readAll('Pending').find((r) => r.id === id) || null; }
   function setPendingMessage(id, mid) { Lock.withLock(() => Sheets.updateBy('Pending', 'id', id, { tg_message_id: mid })); }
   function resolvePending(id, answer) {
@@ -100,6 +112,6 @@ const Store = (() => {
   return {
     upsertRule, markVoided, canRestore, rememberCard, cardIds,
     context, setState, bumpCounter, transactionsSince, getTransaction, appendTransactions, updateTransaction,
-    addPending, getPending, pendingByKind, setPendingMessage, resolvePending, logError, inboxSeen, inboxStart, inboxFinish,
+    addPending, getPending, pendingByKind, openPending, balances, unparsedEmails, setPendingMessage, resolvePending, logError, inboxSeen, inboxStart, inboxFinish,
   };
 })();
