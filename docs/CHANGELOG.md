@@ -16,3 +16,4 @@ Versioning: MAJOR = direction, positioning, information architecture or breaking
 - VoiceEntry: voice note -> transkrip OpenAI (stt_model) -> alur teks, transkrip tampil di kartu, maks 2 menit.
 - PhotoEntry: struk (total, item, e-wallet ditahan, metode bayar ditanya), bukti transfer/aplikasi bank, foto sama tidak dicatat dua kali.
 - Mutasi: screenshot mutasi -> verified/baru/perlu dicek, PEND dilewati, baris tak terbaca ditanya, tarik tunai, gaji, tarik saldo e-wallet, SplitRefund (income_type) dengan Rule setelah 2x jawaban sama.
+- Perintah /balance (saldo dari tab Accounts, liquid dan non-liquid), /summary [YYYY-MM] (top 8 kategori, total masuk/keluar), /review (Pending terbuka, baris ber-flag dengan [Sudah benar], email unparsed 7 hari) dan /cash (CashCheck: selisih jadi `unrecorded-cash`, > Rp200.000 ditanya dulu; angka saja menjawab Pending `cash_check`).
