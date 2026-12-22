@@ -18,6 +18,19 @@ describe('Classify owner + bank', () => {
     expect(Classify.isOwner('SITI CONTOH', OWNER)).toBe(false);
     expect(Classify.isOwner('x', ['('])).toBe(false);
   });
+  it('patternsForName matches the full and the bank-masked name', () => {
+    const p = Classify.patternsForName('BUDI CONTOH');
+    expect(Classify.isOwner('Budi Contoh', p)).toBe(true);
+    expect(Classify.isOwner('BUDX CONXXX', p)).toBe(true);
+    expect(Classify.isOwner('BUDI CONTAH', p)).toBe(false);
+    expect(Classify.patternsForName('')).toEqual([]);
+  });
+  it('withdrawal email -> transfer to Cash', () => {
+    const r = Classify.fromEmail({ kind: 'atm', bank: 'BCA', amount: 300000, fee: 0, txn_date: '2026-12-13', txn_time: '21:28', ref_no: 'R', merchant: '' }, { nowIso: 'x', msgId: 'm', categories: [], rules: [] });
+    expect(r.ask).toBe(null);
+    expect(r.rows).toHaveLength(1);
+    expect(r.rows[0]).toMatchObject({ type: 'transfer', account: 'BCA', to_account: 'Cash', amount: 300000, note: 'Tarik tunai' });
+  });
   it('ownerPatterns tolerates bad JSON', () => {
     expect(Classify.ownerPatterns('nope')).toEqual([]);
     expect(Classify.ownerPatterns('["A"]')).toEqual(['A']);
