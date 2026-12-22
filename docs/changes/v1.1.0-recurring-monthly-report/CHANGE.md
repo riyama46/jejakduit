@@ -71,7 +71,13 @@ PRD Phase 2. Setelah n8n dipindah ke salinan Sheet, tidak ada lagi yang mencatat
 - [x] Breaking? Tidak. Setelah tempel kode, klik **Hubungkan** sekali supaya jadwal baru terpasang.
 
 ## Catatan
-- Dibangun dengan mode autopilot Pal sebelum dokumen ini disetujui; persetujuannya lewat merge PR.
+- Dibangun dengan mode autopilot Pal, lalu Pal menyetujui merge PR #6 pada 2026-12-22. Kode ada di main.
+- Status tetap `in-progress`: bot belum dipasang dan belum pernah jalan di Telegram asli. Delta baru digabung ke `docs/specs/` dan folder ini diarsipkan setelah Pal memastikan bot jalan (rilis).
+
+## Already implemented
+Sudah ada di main (PR #1–#5) tapi belum ada di `docs/specs/`. Ikut digabung waktu rilis; rinciannya di `docs/decisions/DECISIONS.md`.
+- APP_FLOW: ngobrol bebas untuk koreksi, hapus, dan tanya (UX-9); tanggal per item (UX-1); [Ubah #n] di daftar (UX-2); [Bukan, catat baru] di kartu gabungan (UX-3); `/cash` tanpa angka (UX-5); belajar kategori dari ketikan dan suara (UX-6); ketikan yang dibayar e-wallet ditanya dulu (UX-7); kata biasa sebagai perintah (UX-8).
+- TECH_SPEC: `Flows/Assistant.js`, `Core/Ask.js`, `SetupDialog.js` dan pemasangan lewat dialog (B-015); email ditandai per pesan (B-004); sel teks di Sheet (B-017).
 
 ## Acceptance checks
 - Given KPR jatuh tempo tanggal 5, when job jalan dua kali, then tepat satu baris.

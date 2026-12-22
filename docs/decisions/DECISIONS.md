@@ -34,3 +34,9 @@ Additions beyond spec v1.0, each in its own commit:
 - **UX-7 Typed entries paid with GoPay/ShopeePay/OVO/DANA are asked first**, like receipts (DEC-007).
 - **UX-8 Plain words** saldo, undo/batal, rekap, bantuan, cek cash = the command, only as the whole message.
 - **UX-9 Plain-language chat (Flows/Assistant, Core/Ask).** One AI call per message returns items, edits, queries and a reply. Every figure in an answer is computed from the Sheet; a chat reply that contains a figure is dropped. Edits show before/after with [Balikin seperti semula]. The prompt now includes the last 8 transactions (date, amount, account, category, note) so "yang tadi" can be resolved; balances are never sent. The last question is kept for 30 minutes in CacheService for follow-ups.
+
+v1.1.0 (2026-12-22), reasons and rejected alternatives in docs/changes/v1.1.0-recurring-monthly-report/CHANGE.md:
+
+- **DEC-009 A recurring bill is written on its due date** and confirmed by the bank later.
+- **DEC-010 An unconfirmed recurring row matches bank data up to 5 days away.** Same amount and category merges and takes the bank's date; a similar amount or unclear category is asked. Ordinary rows keep the normal Dedup rules.
+- **DEC-011 Bills more than 7 days late are asked first**, at most the 3 latest due dates per bill.

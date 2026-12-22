@@ -3,6 +3,7 @@
 Versioning: MAJOR = direction, positioning, information architecture or breaking change; MINOR = new feature/section/page; PATCH = fix, copy, small styling.
 
 ## [Unreleased]
+Semua di bawah ini sudah ada di main, tapi belum dipasang dan belum dirilis.
 ### Added
 - Tagihan rutin (v1.1.0): baris di tab Recurring tercatat sendiri jam 07:00 di tanggal jatuh tempo, lalu dicocokkan dengan email/mutasi bank (±5 hari) supaya tetap satu baris. Nominal beda ditanya dulu, `/bills` menampilkan daftarnya.
 - Laporan bulanan (v1.1.0): otomatis tanggal 1 jam 08:00, atau `/report [bulan]`.

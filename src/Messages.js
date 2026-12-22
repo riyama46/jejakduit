@@ -313,7 +313,6 @@ const Messages = (() => {
   const unknownCommand = () => ({ text: 'Perintah itu nggak ada. Coba /help.' });
   const buttonExpired = () => 'Tombol ini sudah nggak berlaku.';
   const alreadyProcessed = () => 'Sudah diproses';
-  const notYet = () => 'Fitur ini belum aktif (versi Dev).';
   const cancelled = () => ({ text: 'Oke, nggak jadi dicatat.' });
     /** Setup checklist for /start (DESIGN_SPEC §3). s = {email, owner, jago} booleans. */
   function setupChecks(s) {
@@ -612,7 +611,7 @@ const Messages = (() => {
     editedCard, editNothing, editSmall, editCancelled, editTarget, askUnclear, chatReply, balanceOne, askAnswer,
     DUP_NEW, DUP_CANCEL, mutasiRows, amountOnly, unsupported, failed, tapFailed, cashSmall,
     line, confirmCard, mergedCard, amountSuspicious, possibleDuplicate, help, start, noAmount, llmFailed, quotaReached,
-    editIgnored, sheetBusy, tooManyItems, dateUnclear, unknownCommand, buttonExpired, alreadyProcessed, notYet, cancelled, setupChecks,
+    editIgnored, sheetBusy, tooManyItems, dateUnclear, unknownCommand, buttonExpired, alreadyProcessed, cancelled, setupChecks,
     categoryGroups, categoryList, accountList, ruleLearned, lastList, nothingToUndo,
     weeklyRecap, recapReminder, cashNudge, cashAskCard, nudgeLater, alert,
     emailBatchCard, rowMenu, selfTransfer, voiceHeading, voiceTooLong, voiceEmpty,
