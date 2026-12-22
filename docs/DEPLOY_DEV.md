@@ -21,6 +21,8 @@ Yang diurus otomatis: WEBHOOK_KEY, chat id, tab dan kolom baru, webhook, menu pe
 
 `kopi 18rb` · `parkir 5rb, makan siang 30rb bni` · `potong rambut 59` · tombol Kategori/Akun/Undo · `/last` · `/balance` · `/summary` · `/review` · `/cash 150rb`. Lalu voice note, foto struk, dan screenshot mutasi. Email BCA/BNI 7 hari terakhir masuk sendiri dalam 15 menit pertama.
 
+Coba juga ngobrol biasa: `yang tadi harusnya 25rb` · `hapus yang parkir` · `minggu ini habis berapa buat makan?` · `kalau bulan lalu?`
+
 ## Kalau ada masalah
 
 - **Bot diam:** menu **JejakDuit → Cek koneksi** menampilkan error terakhir dari Telegram. Error lain ada di tab **ErrorLog**.
