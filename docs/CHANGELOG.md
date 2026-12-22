@@ -4,6 +4,9 @@ Versioning: MAJOR = direction, positioning, information architecture or breaking
 
 ## [Unreleased]
 ### Added
+- Ngobrol bebas: koreksi ("yang tadi harusnya 25rb", balas kartu dengan angka), hapus, dan tanya ("minggu ini habis berapa buat makan?", lanjut "kalau bulan lalu?"). Angka selalu dari Sheet.
+- Belajar kategori dari koreksi entri ketikan dan suara; "kopi 18rb gopay" ditanya dulu; "saldo", "undo", "rekap" jalan tanpa garis miring.
+- [Ubah #n] di /last, kartu > 3 item dan mutasi; [Bukan, catat baru] di kartu yang digabung; screenshot yang dikirim sebagai file dibaca seperti foto.
 - Repo scaffold (clasp, vitest), specs v1.0.0 in docs/specs/.
 - Core modules with tests: Amount, DateWib, Merchant, Categorize, Dedup, EmailParse, FastPath.
 - Flow TextEntry (fast path + OpenAI structured outputs, Dedup, amount_suspicious / possible_duplicate QuestionCards), Commands /start /help.
@@ -11,3 +14,15 @@ Versioning: MAJOR = direction, positioning, information architecture or breaking
 - Tombol Kategori (CategoryPicker + Rules belajar dari koreksi), Akun (AccountPicker), Undo/Balikin, perintah /undo dan /last.
 - Deploy tanpa clasp: dist/JejakDuit.gs (npm run bundle); setup() membuat WEBHOOK_KEY dan mendeteksi ALLOWED_CHAT_ID otomatis.
 - docs/DEPLOY_DEV.md (5 langkah).
+- EmailIngest: email BCA (QRIS, Virtual Account, transfer) dan BNI wondr masuk otomatis tiap 15 menit (trigger `pollBankEmails`), tanpa AI; biaya admin jadi baris `bank-fee`; Dedup by ref_no; EmailBatchCard senyap dengan tombol [Ubah #n]; format tak dikenal -> label unparsed + ErrorLog.
+- SelfTransfer: transfer ke rekening atas nama Pal (owner_name_patterns) jadi `transfer`; bank tujuan tidak jelas -> QuestionCard.
+- VoiceEntry: voice note -> transkrip OpenAI (stt_model) -> alur teks, transkrip tampil di kartu, maks 2 menit.
+- PhotoEntry: struk (total, item, e-wallet ditahan, metode bayar ditanya), bukti transfer/aplikasi bank, foto sama tidak dicatat dua kali.
+- Mutasi: screenshot mutasi -> verified/baru/perlu dicek, PEND dilewati, baris tak terbaca ditanya, tarik tunai, gaji, tarik saldo e-wallet, SplitRefund (income_type) dengan Rule setelah 2x jawaban sama.
+- Job terjadwal (dipasang `installTriggers`): WeeklyRecap Minggu 20:00 (total minggu ini vs minggu lalu, top 5 kategori, jumlah yang perlu dicek, minta mutasi per bank sejak tanggal verified terakhir, tanya uang di dompet -> Pending `cash_check`, satu pengingat Senin malam); HealthCheck harian 09:00 (email BCA diam > 3 hari, error sama > 5x/24 jam, kuota AI > 80%, baris dari bot lain); nudgeCash harian 21:00 (tarik tunai >= 2 hari tanpa catatan cash -> [Cek dompet] [Nanti pas rekap]).
+- Perintah /balance (saldo dari tab Accounts, liquid dan non-liquid), /summary [YYYY-MM] (top 8 kategori, total masuk/keluar), /review (Pending terbuka, baris ber-flag dengan [Sudah benar], email unparsed 7 hari) dan /cash (CashCheck: selisih jadi `unrecorded-cash`, > Rp200.000 ditanya dulu; angka saja menjawab Pending `cash_check`).
+- Setup lewat dialog di Sheet (menu JejakDuit): isi token, API key, dan URL sekali, sisanya otomatis termasuk nama pemilik rekening. Menu "Cek koneksi" menampilkan error terakhir dari Telegram.
+- EmailIngest: email BCA e-Wallet dan tarik tunai tanpa kartu sekarang terbaca.
+- Webhook menjawab 200 langsung supaya Telegram tidak mengirim ulang pesan.
+- Tanggal dan jam di Sheet disimpan sebagai teks (jam tidak bergeser), tab yang penuh bertambah sendiri, dan nama pemilik yang disamarkan BCA di mutasi dikenali.
+- Uji end-to-end seluruh bot terhadap layanan Google tiruan.

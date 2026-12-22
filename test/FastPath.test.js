@@ -3,12 +3,12 @@ const { FastPath } = require('../src/Core/FastPath.js');
 
 describe('FastPath.parse', () => {
   it('single item', () => {
-    expect(FastPath.parse('kopi 18rb')).toEqual({ items: [{ desc: 'kopi', amount: 18000, suspicious: false, account: null }], truncated: false });
+    expect(FastPath.parse('kopi 18rb')).toEqual({ items: [{ desc: 'kopi', amount: 18000, suspicious: false, account: null, dateText: '' }], truncated: false });
   });
   it('multi item with comma and per-item account (DESIGN_SPEC /help example)', () => {
     expect(FastPath.parse('parkir 5rb, makan siang 30rb bni').items).toEqual([
-      { desc: 'parkir', amount: 5000, suspicious: false, account: null },
-      { desc: 'makan siang', amount: 30000, suspicious: false, account: 'BNI' },
+      { desc: 'parkir', amount: 5000, suspicious: false, account: null, dateText: '' },
+      { desc: 'makan siang', amount: 30000, suspicious: false, account: 'BNI', dateText: '' },
     ]);
   });
   it('splits on dan / sama / newline / semicolon but not decimal comma', () => {

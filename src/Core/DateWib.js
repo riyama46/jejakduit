@@ -82,6 +82,19 @@ const DateWib = (() => {
     const t = String(text || '').toLowerCase();
     const today = ymd(now);
     let m;
+    // Weekday: "senin lalu", "hari minggu", or at the start ("jumat makan 20rb"). Latest one before today.
+    m = t.match(/\b(?:(hari)\s+)?(senin|selasa|rabu|kamis|jumat|jum'at|sabtu|minggu)(?:\s+(lalu|kemar[ei]n))?\b/);
+    if (m && (m[1] || (m[2] !== 'minggu' && (m[3] || /^\s*$/.test(t.slice(0, m.index)))))) {
+      const dow = { minggu: 0, senin: 1, selasa: 2, rabu: 3, kamis: 4, jumat: 5, "jum'at": 5, sabtu: 6 }[m[2]];
+      const back = (new Date(ymdToUtc_(today)).getUTCDay() - dow + 7) % 7 || 7;
+      return { date: addDays(today, -back), matched: m[0] };
+    }
+    if ((m = t.match(/\b(minggu|pekan|bulan|tahun) (?:lalu|kemar[ei]n)\b/))) return { ask: true, reason: 'date_unclear', matched: m[0] };
+    if ((m = t.match(/\b(\d{1,2}|dua|tiga|empat|lima|enam|tujuh) hari (?:yang )?lalu\b/))) {
+      const n = Number(m[1]) || { dua: 2, tiga: 3, empat: 4, lima: 5, enam: 6, tujuh: 7 }[m[1]];
+      if (n) return { date: addDays(today, -n), matched: m[0] };
+    }
+    if ((m = t.match(/\bsemal[ae]m\b/))) return { date: addDays(today, -1), matched: m[0] };
     if ((m = t.match(/\bkemar[ei]n lusa\b/))) return { date: addDays(today, -2), matched: m[0] };
     if ((m = t.match(/\bkemar[ei]n\b/))) return { date: addDays(today, -1), matched: m[0] };
     if ((m = t.match(/\b(hari ini|tadi(?: pagi| siang| sore| malam)?)\b/))) return { date: today, matched: m[0] };

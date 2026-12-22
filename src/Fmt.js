@@ -15,13 +15,18 @@ const Fmt = (() => {
     const [y, m, dd] = s.split('-').map(Number);
     return `${dd} ${MON[m - 1]}` + (String(y) !== today.slice(0, 4) ? ` ${y}` : '');
   }
+  /** '9 Des' (or '28 Des 2025' in another year), never 'hari ini'/'kemarin'. */
+  function dayMonth(ymd, today) {
+    const [y, m, dd] = String(ymd || '').slice(0, 10).split('-').map(Number);
+    return `${dd} ${MON[m - 1]}` + (String(y) !== String(today || '').slice(0, 4) ? ` ${y}` : '');
+  }
   /** Escape dynamic text for Telegram HTML parse mode. */
   function esc(s) {
     return String(s === null || s === undefined ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   }
   /** "makan siang" -> "Makan siang". */
   function cap(s) { s = String(s || '').trim(); return s.charAt(0).toUpperCase() + s.slice(1); }
-  return { rupiah, dateShort, esc, cap };
+  return { rupiah, dateShort, dayMonth, esc, cap };
 })();
 
 if (typeof module !== 'undefined') module.exports = { Fmt };

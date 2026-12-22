@@ -6,19 +6,50 @@ function deps_() {
   return { store: Store, tg: Telegram, ai: OpenAI, now: () => new Date(), props: { allowedChatId: Props.get('ALLOWED_CHAT_ID') } };
 }
 
-/** Telegram webhook. Always returns empty 200; never throws back to Telegram. */
-function doPost(e) {
+/** Job: every 15 min (installTriggers). Bank e-mails -> Transactions, one silent EmailBatchCard. */
+function pollBankEmails() {
+  const deps = Object.assign(deps_(), { gmail: Gmail });
+  const r = EmailIngest.run(deps);
+  console.log('pollBankEmails', JSON.stringify(r));
+  return r;
+}
+
+/** Scheduled jobs (installTriggers). Each logs its result and never throws past ErrorLog. */
+function runJob_(name, flow) {
   try {
-    const key = e && e.parameter && e.parameter.k;
-    if (!key || key !== Props.get('WEBHOOK_KEY')) {
-      Log.error('doPost', 'unauthorized', 'bad webhook key', '', {});
-    } else {
-      Router.route(JSON.parse(e.postData.contents), deps_());
-    }
+    const r = flow.run(Object.assign(deps_(), { chatId: Number(Props.get('ALLOWED_CHAT_ID')) }));
+    console.log(name, JSON.stringify(r));
+    return r;
+  } catch (err) {
+    Log.error(name, err.kind || 'exception', err && err.message, '', {});
+    return null;
+  }
+}
+/** Job: Sunday 20:00 WIB. */
+function weeklyRecap() { return runJob_('weeklyRecap', WeeklyRecap); }
+/** Job: daily 09:00 WIB. */
+function healthCheck() { return runJob_('healthCheck', HealthCheck); }
+/** Job: daily 21:00 WIB (also the Monday recap reminder). */
+function nudgeCash() { return runJob_('nudgeCash', NudgeCash); }
+
+/**
+ * Telegram webhook. Never throws back to Telegram.
+ * ContentService answers with a 302, which Telegram treats as a failure and redelivers; HtmlService
+ * answers 200 directly (DECISIONS B-014). An HtmlService page can call this project's global
+ * functions, so it is returned ONLY after the webhook key matched.
+ */
+function doPost(e) {
+  const key = e && e.parameter && e.parameter.k;
+  if (!key || key !== Props.get('WEBHOOK_KEY')) {
+    try { Log.error('doPost', 'unauthorized', 'bad webhook key', '', {}); } catch (err) { /* still answer */ }
+    return ContentService.createTextOutput('');
+  }
+  try {
+    Router.route(JSON.parse(e.postData.contents), deps_());
   } catch (err) {
     Log.error('doPost', 'exception', err && err.message, '', {});
   }
-  return ContentService.createTextOutput('');
+  return HtmlService.createHtmlOutput('');
 }
 
 /** Health ping only. Never exposes data (SEC-1). */

@@ -75,9 +75,9 @@ const Dedup = (() => {
     return patch;
   }
 
-  /** Same Telegram photo sent twice (batch_id S<file_unique_id>). */
+  /** Same Telegram photo sent twice (batch_id S<file_unique_id>). Undone rows don't count, so Pal can retry a misread photo. */
   function samePhoto(fileUniqueId, rows) {
-    return (rows || []).some((r) => r.batch_id === 'S' + fileUniqueId);
+    return (rows || []).some((r) => r.status !== 'void' && r.batch_id === 'S' + fileUniqueId);
   }
 
   return { findMatches, mergePatch, samePhoto, BANK_ACCOUNTS };

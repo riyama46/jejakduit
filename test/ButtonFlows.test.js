@@ -47,7 +47,7 @@ describe('CategoryLearn (tombol Kategori)', () => {
     const kb = [[{ callback_data: 'c|T0001' }], [{ callback_data: 'c|T0003' }]];
     tap(h, 'c|T0003', kb);
     tap(h, 'cs|T0003|others', [[{ callback_data: 'cs|T0003|others' }]]);
-    expect(lastEdit(h).text).toBe('Dicatat 2 transaksi:\n− Rp18.000 Kopi · BCA · Food\n− Rp5.000 Parkir · BCA · Others');
+    expect(lastEdit(h).text).toBe('Dicatat 2 transaksi:\n− Rp18.000 Kopi · BCA · Food\n− Rp5.000 Parkir · BCA · Others\nOke, Parkir → Others. Lain kali otomatis.');
   });
   it('inactive category cannot be picked', () => {
     const h = setup([Object.assign({}, kopi, { type: 'income', category_id: 'income-others' })]);
@@ -79,7 +79,7 @@ describe('Undo', () => {
     tap(h, 'u|T0001', [[{ callback_data: 'u|T0001' }]]);
     expect(h.tx).toHaveLength(1);
     expect(h.tx[0].status).toBe('void');
-    expect(lastEdit(h).text).toBe('Dicatat: <s>− Rp18.000 Kopi · BCA · Food</s> · Dibatalkan');
+    expect(lastEdit(h).text).toBe('Dibatalkan: <s>− Rp18.000 Kopi · BCA · Food</s>');
     expect(lastEdit(h).keyboard[0][0]).toEqual({ text: 'Balikin', callback_data: 'ur|T0001' });
     tap(h, 'ur|T0001');
     expect(h.tx[0].status).toBe('ok');
@@ -112,11 +112,11 @@ describe('Undo', () => {
 });
 
 describe('/last', () => {
-  it('lists newest first with Undo buttons', () => {
+  it('lists newest first with [Ubah #n]', () => {
     const h = setup([kopi, Object.assign({}, kopi, { id: 'T0002', note: 'roti', amount: 10000 })]);
     send(h, '/last');
     expect(h.sent[0].text).toBe('2 transaksi terakhir:\n1. − Rp10.000 Roti · BCA · Food\n2. − Rp18.000 Kopi · BCA · Food');
-    expect(h.sent[0].keyboard[0].map((b) => b.callback_data)).toEqual(['u|T0002', 'u|T0001']);
+    expect(h.sent[0].keyboard[0].map((b) => b.callback_data)).toEqual(['m|T0002|l', 'm|T0001|l']);
   });
   it('empty', () => {
     const h = setup([]);

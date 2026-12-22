@@ -36,7 +36,7 @@ describe('dist/JejakDuit.gs', () => {
   it('runs as a single Apps Script file', () => {
     const ctx = { console };
     vm.createContext(ctx);
-    vm.runInContext(fs.readFileSync(path.join(__dirname, '../dist/JejakDuit.gs'), 'utf8') + '\n;globalThis.__ok = typeof doPost === "function" && typeof setup === "function" && typeof Router === "object";', ctx);
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '../dist/JejakDuit.gs'), 'utf8') + '\n;globalThis.__ok = typeof doPost === "function" && typeof setup === "function" && typeof Router === "object" && typeof weeklyRecap === "function" && typeof healthCheck === "function" && typeof nudgeCash === "function";', ctx);
     expect(ctx.__ok).toBe(true);
   });
 });

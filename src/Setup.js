@@ -15,11 +15,14 @@ const SETUP_STATE = {
 
 function setup() {
   const need = ['TELEGRAM_BOT_TOKEN', 'OPENAI_API_KEY'].filter((k) => !Props.get(k));
-  if (need.length) throw new Error('Isi Script Properties dulu (Project Settings > Script Properties): ' + need.join(', '));
+  if (need.length) throw new Error(Messages.setupUi.missing(need));
   if (!Props.get('WEBHOOK_KEY')) Props.set('WEBHOOK_KEY', Utilities.getUuid().replace(/-/g, ''));
   if (!Props.get('ALLOWED_CHAT_ID')) Props.set('ALLOWED_CHAT_ID', detectChatId_());
   setupSheet_();
+  setupOwner_();
   setupWebhook_();
+  Gmail.ensureLabels();
+  installTriggers();
   Telegram.send(Number(Props.get('ALLOWED_CHAT_ID')), Messages.help());
   console.log('setup selesai. Cek Telegram: bot sudah kirim pesan bantuan.');
 }
@@ -35,10 +38,17 @@ function detectChatId_() {
   });
   const list = Object.keys(ids);
   if (list.length !== 1) {
-    throw new Error(list.length ? 'Ada beberapa chat ke bot ini. Isi ALLOWED_CHAT_ID manual di Script Properties.'
-      : 'Kirim satu pesan apa saja ke bot baru di Telegram, lalu jalankan setup lagi.');
+    throw new Error(list.length ? Messages.setupUi.manyChats : Messages.setupUi.sayHi);
   }
   return list[0];
+}
+
+/** State.owner_name_patterns from the greeting in bank mails; never overwrites a value Pal filled in. */
+function setupOwner_() {
+  const row = Sheets.readAll('State').find((r) => r.key === 'owner_name_patterns');
+  if (row && Classify.ownerPatterns(row.value).length) return;
+  const patterns = Classify.patternsForName(Gmail.ownerName());
+  if (patterns.length) Store.setState('owner_name_patterns', JSON.stringify(patterns));
 }
 
 /** Sheet part only (safe to run before the bot exists). */
@@ -75,7 +85,7 @@ function setupSheet_() {
   const food = cats.find((c) => c.id === 'food');
   if (food) {
     const have = String(food.aliases || '').split(',').map((a) => a.trim().toLowerCase());
-    const extra = ['coffee', 'coffe', 'tomoro', 'kopi kenangan', 'bakmi', 'bakso', 'steak'].filter((a) => have.indexOf(a) < 0);
+    const extra = ['mcdonalds', 'warkop', 'bubur', 'coffee', 'coffe', 'tomoro', 'kopi kenangan', 'bakmi', 'bakso', 'steak'].filter((a) => have.indexOf(a) < 0);
     if (extra.length) Sheets.updateBy('Categories', 'id', 'food', { aliases: [food.aliases].concat(extra).filter(Boolean).join(', ') });
   }
 }
@@ -100,4 +110,18 @@ function setupWebhook_() {
   const info = Telegram.api('getWebhookInfo', {});
   console.log('getWebhookInfo', JSON.stringify(Object.assign({}, info, { url: '[hidden]' })));
   if (info.last_error_message) console.warn('Webhook error dari Telegram: ' + info.last_error_message);
+}
+
+/** Time-driven jobs (TECH_SPEC §5 Triggers). Idempotent: replaces this project's own triggers. */
+const JOB_TRIGGERS = ['pollBankEmails', 'weeklyRecap', 'healthCheck', 'nudgeCash'];
+function installTriggers() {
+  ScriptApp.getProjectTriggers().forEach((t) => {
+    if (JOB_TRIGGERS.indexOf(t.getHandlerFunction()) >= 0) ScriptApp.deleteTrigger(t);
+  });
+  ScriptApp.newTrigger('pollBankEmails').timeBased().everyMinutes(15).create();
+  // Hours follow appsscript.json timeZone (Asia/Jakarta = WIB).
+  ScriptApp.newTrigger('weeklyRecap').timeBased().onWeekDay(ScriptApp.WeekDay.SUNDAY).atHour(20).nearMinute(0).create();
+  ScriptApp.newTrigger('healthCheck').timeBased().everyDays(1).atHour(9).nearMinute(0).create();
+  ScriptApp.newTrigger('nudgeCash').timeBased().everyDays(1).atHour(21).nearMinute(0).create();
+  console.log('Trigger aktif: pollBankEmails tiap 15 menit, healthCheck 09:00, nudgeCash 21:00, weeklyRecap Minggu 20:00.');
 }

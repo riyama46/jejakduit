@@ -77,9 +77,9 @@ describe('TextEntry dedup', () => {
     TextEntry.handle(msg('kopi 32rb'), h.deps);
     expect(h.tx).toHaveLength(2);
     expect(h.pending[0].kind).toBe('possible_duplicate');
-    expect(h.sent[0].text).toBe('Ada 2 transaksi Rp32.000 di BCA hari ini. Yang ini sama dengan yang mana?');
-    expect(h.sent[0].keyboard[0].map((k) => k.text)).toEqual(['12:05 Kopi', '16:30 Kopi', 'Transaksi baru']);
-    TextEntry.answer(h.pending[0], 2, { chat_id: 42, message_id: 101, callback_id: 'x' }, h.deps);
+    expect(h.sent[0].text).toBe('Ada 2 transaksi Rp32.000 di BCA hari ini. Yang ini ("Kopi") sama dengan yang mana?');
+    expect(h.sent[0].keyboard.flat().map((k) => k.text)).toEqual(['12:05 Kopi', '16:30 Kopi', 'Transaksi baru']);
+    TextEntry.answer(h.pending[0], 99, { chat_id: 42, message_id: 101, callback_id: 'x' }, h.deps);
     expect(h.tx).toHaveLength(3);
   });
   it('possible_duplicate: picking an existing row merges', () => {
@@ -129,13 +129,13 @@ describe('TextEntry LLM path', () => {
   });
   it('AI failure -> error status, ErrorLog, failure message', () => {
     const h = makeDeps({ aiError: Object.assign(new Error('429'), { kind: 'openai_429' }) });
-    expect(TextEntry.handle(msg('halo bot'), h.deps).status).toBe('error');
+    expect(TextEntry.handle(msg('bakso sama teh dua puluh ribu'), h.deps).status).toBe('error');
     expect(h.errors[0]).toMatchObject({ where: 'TextEntry', kind: 'openai_429' });
     expect(h.sent[0].text).toMatch(/^Gagal baca pesan ini/);
   });
   it('monthly cap reached -> no AI call', () => {
     const h = makeDeps({ state: { 'llm_calls_2026-12': '1500' } });
-    TextEntry.handle(msg('halo bot'), h.deps);
+    TextEntry.handle(msg('bakso sama teh dua puluh ribu'), h.deps);
     expect(h.aiCalls).toHaveLength(0);
     expect(h.sent[0].text).toMatch(/^Kuota AI/);
   });

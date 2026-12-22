@@ -32,7 +32,9 @@ const Store = (() => {
     setState(key, cur + 1);
   }
 
-  const tx_ = () => Sheets.readAll('Transactions');
+  // Transactions is read several times per update; one read per execution is enough until this bot writes.
+  let txRows_ = null;
+  const tx_ = () => (txRows_ = txRows_ || Sheets.readAll('Transactions'));
   function transactionsSince(ymd) { return tx_().filter((r) => String(r.txn_date) >= ymd); }
   function getTransaction(id) { return tx_().find((r) => r.id === id) || null; }
   function nextId_(rows, prefix, width) {
@@ -45,19 +47,36 @@ const Store = (() => {
   /** Assigns T-ids from the current max inside the lock, then appends. */
   function appendTransactions(rows) {
     return Lock.withLock(() => {
+      txRows_ = null; // ids must come from the Sheet as it is inside the lock
       const next = nextId_(tx_(), 'T', 4);
       const withIds = rows.map((r, i) => Object.assign({ id: next(i) }, r));
       Sheets.append('Transactions', withIds);
+      txRows_ = null;
       return withIds;
     });
   }
-  function updateTransaction(id, patch) { return Lock.withLock(() => Sheets.updateBy('Transactions', 'id', id, patch)); }
+  function updateTransaction(id, patch) { return Lock.withLock(() => { txRows_ = null; return Sheets.updateBy('Transactions', 'id', id, patch); }); }
 
   function addPending(p) {
     return Lock.withLock(() => {
       const id = nextId_(Sheets.readAll('Pending'), 'P', 4)(0);
       Sheets.append('Pending', [Object.assign({ id, status: 'open', txn_id: '', tg_message_id: '', answer: '', resolved_at: '' }, p)]);
       return id;
+    });
+  }
+  function pendingByKind(kind) { return Sheets.readAll('Pending').filter((r) => r.kind === kind); }
+  function openPending() { return Sheets.readAll('Pending').filter((r) => r.status === 'open'); }
+  function expirePending(id) { Lock.withLock(() => Sheets.updateBy('Pending', 'id', id, { status: 'expired', resolved_at: DateWib.iso(new Date()) })); }
+  function errorsSince(iso) { const t = Date.parse(iso); return Sheets.readAll('ErrorLog').filter((r) => Date.parse(String(r.at)) >= t); }
+  /** Accounts rows {account, balance, liquid}; balance is the Sheet formula, never computed here. */
+  function balances() { return Sheets.readAll('Accounts').map((a) => ({ account: a.account, balance: a.balance, liquid: a.liquid })); }
+  /** EmailIngest parse failures (ErrorLog kind parse_email) of the last 7 days: [{bank, subject, at}]. */
+  function unparsedEmails() {
+    const since = DateWib.iso(new Date(Date.now() - 7 * 86400000));
+    return Sheets.readAll('ErrorLog').filter((r) => r.kind === 'parse_email' && String(r.at) >= since).map((r) => {
+      let c = {};
+      try { c = JSON.parse(r.context_json || '{}'); } catch (e) { c = {}; }
+      return { bank: String(r.message || '').split(' ')[0], subject: c.subject || '', at: String(r.at) };
     });
   }
   function getPending(id) { return Sheets.readAll('Pending').find((r) => r.id === id) || null; }
@@ -93,12 +112,15 @@ const Store = (() => {
   const cache_ = () => CacheService.getScriptCache();
   function markVoided(id) { cache_().put('void_' + id, '1', 600); }
   function canRestore(id) { return !!cache_().get('void_' + id); }
+  /** Last question in plain language (30 min), so "kalau bulan lalu?" makes sense. */
+  function rememberAsk(q) { cache_().put('last_ask', JSON.stringify(q), 1800); }
+  function recallAsk() { try { return JSON.parse(cache_().get('last_ask') || 'null'); } catch (e) { return null; } }
   function rememberCard(mid, ids) { cache_().put('card_' + mid, ids.join(','), 21600); }
   function cardIds(mid) { const v = cache_().get('card_' + mid); return v ? v.split(',') : null; }
 
   return {
-    upsertRule, markVoided, canRestore, rememberCard, cardIds,
+    rememberAsk, recallAsk, upsertRule, markVoided, canRestore, rememberCard, cardIds,
     context, setState, bumpCounter, transactionsSince, getTransaction, appendTransactions, updateTransaction,
-    addPending, getPending, setPendingMessage, resolvePending, logError, inboxSeen, inboxStart, inboxFinish,
+    addPending, getPending, pendingByKind, openPending, expirePending, errorsSince, balances, unparsedEmails, setPendingMessage, resolvePending, logError, inboxSeen, inboxStart, inboxFinish,
   };
 })();
