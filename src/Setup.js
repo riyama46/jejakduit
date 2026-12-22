@@ -15,10 +15,11 @@ const SETUP_STATE = {
 
 function setup() {
   const need = ['TELEGRAM_BOT_TOKEN', 'OPENAI_API_KEY'].filter((k) => !Props.get(k));
-  if (need.length) throw new Error('Isi Script Properties dulu (Project Settings > Script Properties): ' + need.join(', '));
+  if (need.length) throw new Error(Messages.setupUi.missing(need));
   if (!Props.get('WEBHOOK_KEY')) Props.set('WEBHOOK_KEY', Utilities.getUuid().replace(/-/g, ''));
   if (!Props.get('ALLOWED_CHAT_ID')) Props.set('ALLOWED_CHAT_ID', detectChatId_());
   setupSheet_();
+  setupOwner_();
   setupWebhook_();
   Gmail.ensureLabels();
   installTriggers();
@@ -37,10 +38,17 @@ function detectChatId_() {
   });
   const list = Object.keys(ids);
   if (list.length !== 1) {
-    throw new Error(list.length ? 'Ada beberapa chat ke bot ini. Isi ALLOWED_CHAT_ID manual di Script Properties.'
-      : 'Kirim satu pesan apa saja ke bot baru di Telegram, lalu jalankan setup lagi.');
+    throw new Error(list.length ? Messages.setupUi.manyChats : Messages.setupUi.sayHi);
   }
   return list[0];
+}
+
+/** State.owner_name_patterns from the greeting in bank mails; never overwrites a value Pal filled in. */
+function setupOwner_() {
+  const row = Sheets.readAll('State').find((r) => r.key === 'owner_name_patterns');
+  if (row && Classify.ownerPatterns(row.value).length) return;
+  const patterns = Classify.patternsForName(Gmail.ownerName());
+  if (patterns.length) Store.setState('owner_name_patterns', JSON.stringify(patterns));
 }
 
 /** Sheet part only (safe to run before the bot exists). */

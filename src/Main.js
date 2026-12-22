@@ -32,19 +32,24 @@ function healthCheck() { return runJob_('healthCheck', HealthCheck); }
 /** Job: daily 21:00 WIB (also the Monday recap reminder). */
 function nudgeCash() { return runJob_('nudgeCash', NudgeCash); }
 
-/** Telegram webhook. Always returns empty 200; never throws back to Telegram. */
+/**
+ * Telegram webhook. Never throws back to Telegram.
+ * ContentService answers with a 302, which Telegram treats as a failure and redelivers; HtmlService
+ * answers 200 directly (DECISIONS B-014). An HtmlService page can call this project's global
+ * functions, so it is returned ONLY after the webhook key matched.
+ */
 function doPost(e) {
+  const key = e && e.parameter && e.parameter.k;
+  if (!key || key !== Props.get('WEBHOOK_KEY')) {
+    try { Log.error('doPost', 'unauthorized', 'bad webhook key', '', {}); } catch (err) { /* still answer */ }
+    return ContentService.createTextOutput('');
+  }
   try {
-    const key = e && e.parameter && e.parameter.k;
-    if (!key || key !== Props.get('WEBHOOK_KEY')) {
-      Log.error('doPost', 'unauthorized', 'bad webhook key', '', {});
-    } else {
-      Router.route(JSON.parse(e.postData.contents), deps_());
-    }
+    Router.route(JSON.parse(e.postData.contents), deps_());
   } catch (err) {
     Log.error('doPost', 'exception', err && err.message, '', {});
   }
-  return ContentService.createTextOutput('');
+  return HtmlService.createHtmlOutput('');
 }
 
 /** Health ping only. Never exposes data (SEC-1). */

@@ -1,33 +1,36 @@
-# Deploy ke Sheet Dev — 5 langkah, tanpa install apa pun
+# Pasang JejakDuit di Sheet Dev
 
 Sheet Dev: **JejakDuit - Dev** (salinan "AI Expense Logger - Ledger"). Sheet produksi tidak disentuh sampai cutover.
 
-1. **Bikin bot dev.** Buka [BotFather](https://t.me/BotFather) → `/newbot` → simpan token. Lalu buka bot barumu dan kirim pesan apa saja (misal "halo").
-2. **Tempel kode.** Buka [Sheet Dev](https://docs.google.com/spreadsheets/d/10AfoYa-Ynb1qNmNTRduuLkB7PwPUXR9I2q7xCYYQIAI/edit) → menu **Extensions → Apps Script**. Buka [dist/JejakDuit.gs](https://github.com/riyama46/jejakduit/blob/main/dist/JejakDuit.gs) → tombol **Copy raw file** → di editor hapus isi `Code.gs`, tempel, **Save**.
-3. **Isi 2 rahasia.** Di editor: ikon gear **Project Settings → Script Properties → Add script property**:
-   - `TELEGRAM_BOT_TOKEN` = token dari langkah 1
-   - `OPENAI_API_KEY` = dari [OpenAI API keys](https://platform.openai.com/api-keys)
-4. **Deploy.** **Deploy → New deployment** → ikon gear → **Web app** → Execute as **Me**, Who has access **Anyone** → **Deploy** → izinkan akses (Advanced → Go to project → Allow).
-5. **Jalankan setup.** Di editor pilih fungsi **`setup`** → **Run**. Selesai kalau bot mengirim pesan bantuan di Telegram.
+## Siapkan
 
-`setup()` otomatis: bikin WEBHOOK_KEY, mendeteksi chat id kamu, menambah tab Rules/Pending/ErrorLog dan kolom X–AC, key State baru, kategori baru, webhook, dan menu perintah.
+- **Bot baru:** [BotFather](https://t.me/BotFather) → `/newbot` → salin token. Buka bot barumu dan tekan **Start**.
+- **API key:** [OpenAI API keys](https://platform.openai.com/api-keys) → Create new secret key → salin.
 
-6. **Isi nama kamu** (supaya transfer ke rekening sendiri tidak dihitung pengeluaran). Di Sheet Dev tab **State**, baris `owner_name_patterns`, kolom value: `["NAMA LENGKAP SESUAI REKENING"]` (huruf besar, persis seperti di email bank).
+## Pasang
 
-**Coba:** `kopi 18rb`, `parkir 5rb, makan siang 30rb bni`, `potong rambut 59`, lalu tombol Kategori/Akun/Undo, `/last`, `/undo`. Kirim **voice note** ("tadi makan bakso dua puluh ribu cash"), **foto struk**, dan **screenshot mutasi**. Email BCA/BNI baru masuk sendiri tiap 15 menit (kartu senyap "… transaksi baru dari email").
+1. **Tempel kode.** Buka [Sheet Dev](https://docs.google.com/spreadsheets/d/10AfoYa-Ynb1qNmNTRduuLkB7PwPUXR9I2q7xCYYQIAI/edit) → **Extensions → Apps Script**. Buka [dist/JejakDuit.gs](https://github.com/riyama46/jejakduit/blob/main/dist/JejakDuit.gs) → **Copy raw file** → ganti seluruh isi `Code.gs` → **Save**.
+2. **Deploy.** **Deploy → New deployment** → ikon gear → **Web app** → Execute as **Me**, Who has access **Anyone** → **Deploy** → izinkan akses (Advanced → Go to project → Allow). Salin **URL Web app** yang muncul (berakhiran `/exec`).
+3. **Hubungkan.** Muat ulang Sheet Dev → menu **JejakDuit → Setup bot** → isi token, API key, dan URL → **Hubungkan**.
 
-**Email bank:** dibaca dari Gmail akun yang menjalankan script (pengirim `bca@bca.co.id`, `wondr@bni.co.id`, 7 hari terakhir). Di Dev, labelnya `jejakduit-dev/processed` dan `jejakduit-dev/unparsed` supaya nanti produksi tetap bisa membaca email yang sama.
+Selesai kalau bot mengirim pesan bantuan di Telegram. Kalau ada yang salah, dialognya bilang apa yang perlu diperbaiki, dan isian yang sudah tersimpan tidak perlu diketik lagi.
 
-**Kalau error:**
-- "Kirim satu pesan apa saja ke bot baru" → kirim pesan ke bot, Run `setup` lagi.
-- "URL Web App terbaca /dev" → Deploy → Manage deployments → salin URL Web app (…/exec) → Script Property `WEBAPP_URL` → Run `setup` lagi.
-- Bot diam → lihat tab **ErrorLog** di Sheet Dev.
-- Email tidak masuk → editor Apps Script → **Triggers** (ikon jam): harus ada `pollBankEmails`. Bisa juga Run `pollBankEmails` manual dan lihat log.
+Yang diurus otomatis: WEBHOOK_KEY, chat id, tab dan kolom baru, webhook, menu perintah, label Gmail, semua jadwal (email 15 menit, cek kesehatan 09:00, nudge cash 21:00, rekap Minggu 20:00), dan nama pemilik rekening (dibaca dari sapaan di email bank, disimpan di tab State baris `owner_name_patterns`, bisa kamu ubah).
 
-**Update kode nanti:** tempel ulang `dist/JejakDuit.gs` → Deploy → Manage deployments → ✏️ → Version: **New version** → Deploy (URL tetap). Kalau catatan rilis bilang "jalankan setup lagi" (misal ada izin baru seperti Gmail atau trigger baru), Run **`setup`** sekali dan izinkan akses.
+## Coba
 
-**Update ke versi email + foto + voice (Des 2026):** tempel ulang kode, New version, lalu Run **`setup`** sekali: Google akan minta izin Gmail (Advanced → Go to project → Allow). Setup memasang trigger `pollBankEmails` tiap 15 menit dan label Gmail. Lalu langkah 6 di atas.
+`kopi 18rb` · `parkir 5rb, makan siang 30rb bni` · `potong rambut 59` · tombol Kategori/Akun/Undo · `/last` · `/balance` · `/summary` · `/review` · `/cash 150rb`. Lalu voice note, foto struk, dan screenshot mutasi. Email BCA/BNI 7 hari terakhir masuk sendiri dalam 15 menit pertama.
 
-**Update ke versi rekap mingguan + cek kesehatan + nudge cash (Des 2026):** tempel ulang kode, New version, lalu Run **`installTriggers`** sekali (tidak perlu `setup` penuh). Di **Triggers** harus ada `pollBankEmails` (15 menit), `healthCheck` (harian 09:00), `nudgeCash` (harian 21:00), `weeklyRecap` (Minggu 20:00). Mau lihat rekapnya sekarang? Run `weeklyRecap` manual: bot kirim rekap minggu berjalan dan tanya uang di dompet.
+## Kalau ada masalah
+
+- **Bot diam:** menu **JejakDuit → Cek koneksi** menampilkan error terakhir dari Telegram. Error lain ada di tab **ErrorLog**.
+- **Menu JejakDuit tidak muncul:** muat ulang Sheet dan tunggu beberapa detik.
+- **Email tidak masuk:** editor Apps Script → **Triggers** (ikon jam) harus berisi `pollBankEmails`. Kalau kosong, klik **Hubungkan** lagi di dialog.
+
+## Update kode nanti
+
+Tempel ulang `dist/JejakDuit.gs` → **Deploy → Manage deployments** → ✏️ → Version: **New version** → **Deploy** (URL tetap). Kalau catatan rilis menyebut izin atau jadwal baru, buka **JejakDuit → Setup bot** dan klik **Hubungkan** tanpa mengisi apa pun.
+
+Di Dev, label Gmail memakai `jejakduit-dev/*` supaya produksi nanti tetap bisa membaca email yang sama.
 
 Untuk developer (opsional): `npm install`, `npm test`, `npm run bundle`; atau pakai clasp (`.clasp.json.example`, rootDir `src`).

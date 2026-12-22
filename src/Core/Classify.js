@@ -24,6 +24,13 @@ const Classify = (() => {
     try { const a = JSON.parse(stateValue || '[]'); return Array.isArray(a) ? a.filter(Boolean).map(String) : []; } catch (e) { return []; }
   }
 
+  /** Full name -> [name, bank-masked name]; BCA masks "BUDI CONTOH" as "BUDX CONXXX". */
+  function patternsForName(name) {
+    const words = String(name || '').toUpperCase().trim().split(/\s+/).filter(Boolean).map((w) => w.replace(/[^A-Z']/g, '.'));
+    if (!words.length) return [];
+    return [words.join(' '), words.map((w) => (w.length > 3 ? w.slice(0, 3) + 'X+' : w)).join(' ')];
+  }
+
   /** True when name fully matches one of Pal's name patterns (case-insensitive, bank masking allowed by the pattern). */
   function isOwner(name, patterns) {
     const n = String(name || '').replace(/\s+/g, ' ').trim();
@@ -89,6 +96,8 @@ const Classify = (() => {
     if (p.kind === 'va' && p.ewallet) {
       const name = ewalletName(p.company) || 'e-wallet';
       main = Object.assign(base, { note: 'Top up ' + name, category_id: 'e-wallet-top-up', nature: natureOf_('e-wallet-top-up', ctx) });
+    } else if (p.kind === 'atm') {
+      main = Object.assign(base, { type: 'transfer', to_account: 'Cash', merchant: '', note: 'Tarik tunai' });
     } else if (p.kind === 'transfer' && isOwner(p.counterparty, ctx.ownerPatterns)) {
       const to = selfTarget(p.counterparty_bank, p.bank);
       main = Object.assign(base, { type: 'transfer', to_account: to, merchant: '', note: 'Transfer ke rekening sendiri' });
@@ -147,7 +156,7 @@ const Classify = (() => {
     return { row: Object.assign(row, { category_id: 'income-others', flag: 'ask_income' }), ask: 'income_type' };
   }
 
-  return { blankRow, ownerPatterns, isOwner, mentionsOwner, bankAccount, selfTarget, ewalletName, fromEmail, fromMutasiLine };
+  return { blankRow, ownerPatterns, patternsForName, isOwner, mentionsOwner, bankAccount, selfTarget, ewalletName, fromEmail, fromMutasiLine };
 })();
 
 if (typeof module !== 'undefined') module.exports = { Classify };

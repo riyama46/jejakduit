@@ -2,9 +2,9 @@
 doc: TECH_SPEC
 app: JejakDuit
 tier: standard
-version: 1.0.0
+version: 1.0.1
 status: current
-last_updated: 2026-12-11
+last_updated: 2026-12-22
 ---
 
 # Tech Spec — JejakDuit
@@ -155,7 +155,7 @@ Pakai key lama (`timezone`, `llm_provider`, `llm_model`, `last_nudge_date`) + ke
 
 ### Telegram
 - Webhook: `setWebhook(url=<webapp>/exec?k=<WEBHOOK_KEY>, allowed_updates=["message","edited_message","callback_query"], max_connections=1, drop_pending_updates=true)` dipanggil dari fungsi `setup()`.
-- `doPost` selalu return `ContentService` teks kosong, error ditangkap semua (jangan sampai throw ke Telegram).
+- `doPost` dengan key benar return `HtmlService` kosong (200 langsung); key salah return `ContentService` kosong. Halaman HtmlService bisa memanggil fungsi global project, jadi jangan pernah dikembalikan sebelum key dicek (B-014). Error ditangkap semua (jangan sampai throw ke Telegram).
 - Kirim: `sendMessage` (parse_mode HTML, `disable_notification=true` untuk EmailBatchCard), `editMessageText`, `answerCallbackQuery`, `sendChatAction`, `getFile` + download file.
 - **callback_data** (≤64 byte): `c|<txnId>` (CategoryPicker), `cg|<txnId>|<group>`, `cs|<txnId>|<catId>`, `a|<txnId>`, `as|<txnId>|<account>`, `u|<txnId>`, `ur|<txnId>` (balikin), `p|<pendingId>|<optionIndex>`.
 - Retry: 429 → tunggu `retry_after`; 5xx/timeout → 2 retry (1s, 3s). Gagal → ErrorLog.
@@ -174,6 +174,8 @@ Pakai key lama (`timezone`, `llm_provider`, `llm_model`, `last_nudge_date`) + ke
   - QRIS: `Transaction Type = QRIS Payment`, `Payment to`, `Merchant Location`.
   - Virtual Account: `Transfer Type = Transfer to BCA Virtual Account`, `Name`, `Company/Product Name`, `Bill Total`, `Total Payment`. Company berisi GOPAY/SHOPEEPAY/OVO/DANA → `e-wallet-top-up`.
   - Transfer ke rekening lain: field diperkirakan `Transfer Type`, `Beneficiary Name`, `Beneficiary Bank`, `Transfer Amount`, `Reference No.`. **Belum dicek di email asli**: builder wajib ambil satu contoh nyata dari Gmail sebelum menulis parser ini, simpan versi fiktifnya sebagai fixture.
+  - e-Wallet: `Transaction Type = e-Wallet - SHOPEEPAY`, `Amount`, `Admin Fee` → `e-wallet-top-up`. Field `Name` dan `Phone No.` berisi nomor HP; jangan disimpan.
+  - Tarik tunai tanpa kartu (subject "Cash Withdrawal Successful"): `Transfer Type = Cardless - Withdraw Cash`, `Amount` → `transfer` ke Cash.
   - Abaikan field nomor kartu/rekening (Source of Fund, Customer PAN, Merchant PAN); jangan disimpan.
 - **BNI wondr "Transfer berhasil!":** `Penerima` (nama di baris berikutnya, lalu `BANK • nomor`), `Tanggal` (`3-Des-2026`), `Waktu` (`09:30:12 WIB`), `Nominal` (`Rp75.000`), `Biaya admin`, `Total`, `Reference ID`. Biaya admin > 0 → baris `bank-fee` terpisah.
 - Format tak dikenal → label `unparsed`, ErrorLog, item di /review. Tidak pernah menebak.

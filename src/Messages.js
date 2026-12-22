@@ -395,6 +395,29 @@ const Messages = (() => {
   const reviewCashAsk = () => ({ text: 'Uang di dompet sekarang berapa? Balas angkanya aja, misal 150rb.' });
   const withHeading = (heading, card) => (heading ? Object.assign({}, card, { text: `${heading}\n${card.text}` }) : card);
 
+  // ---- Setup dialog in the Sheet (menu JejakDuit), see src/SetupDialog.js ----
+  const setupUi = {
+    menu: 'JejakDuit', menuSetup: 'Setup bot', menuCheck: 'Cek koneksi',
+    title: 'Setup JejakDuit',
+    intro: 'Isi tiga ini, lalu klik Hubungkan. Token dan API key cuma disimpan di Script Properties project ini.',
+    tokenLabel: 'Token bot Telegram', tokenHelp: 'Dari BotFather: kirim /newbot, lalu salin tokennya.',
+    keyLabel: 'OpenAI API key', keyHelp: 'Dari platform.openai.com/api-keys.',
+    urlLabel: 'URL Web app', urlHelp: 'Muncul setelah Deploy, berakhiran /exec.',
+    saved: 'Sudah tersimpan, kosongkan kalau tidak berubah',
+    submit: 'Hubungkan', working: 'Menghubungkan, sekitar satu menit…', openBot: 'Buka bot',
+    missing: (names) => `Belum diisi: ${names.join(', ')}. Isi lewat menu JejakDuit → Setup bot di Sheet.`,
+    badToken: 'Token Telegram ditolak. Salin ulang token dari BotFather.',
+    badKey: 'API key OpenAI ditolak. Bikin key baru di platform.openai.com/api-keys.',
+    badUrl: 'URL Web app harus berakhiran /exec. Salin dari Deploy → Manage deployments.',
+    notPublic: 'URL Web app belum bisa dibuka Telegram. Di Deploy → Manage deployments → Edit, pilih Execute as "Me" dan Who has access "Anyone".',
+    sayHi: 'Tinggal satu: buka bot barumu di Telegram, tekan Start, lalu klik Hubungkan lagi.',
+    manyChats: 'Ada beberapa chat ke bot ini. Isi ALLOWED_CHAT_ID manual di Script Properties.',
+    done: 'Selesai. Bot sudah kirim pesan ke Telegram kamu, coba balas: kopi 18rb',
+    checkOk: 'Aman. Telegram terhubung dan tidak ada error.',
+    checkNone: 'Bot belum terhubung. Buka menu JejakDuit → Setup bot.',
+    checkError: (msg, pending) => `Telegram melaporkan error: ${msg}. Pesan yang belum terkirim: ${pending}.`,
+  };
+
   return {
     line, confirmCard, mergedCard, amountSuspicious, possibleDuplicate, help, start, noAmount, llmFailed, quotaReached,
     editIgnored, sheetBusy, tooManyItems, dateUnclear, unknownCommand, buttonExpired, alreadyProcessed, notYet, cancelled, setupChecks,
@@ -405,6 +428,7 @@ const Messages = (() => {
     mutasiSummary, incomeType, incomeTypeDone, unreadableRow, skippedRow, INCOME_TYPES,
     balanceCard, summaryCard, summaryBadMonth, cashUsage, cashMatch, cashNoAccount, cashHeading, cashBigDiff, cashLater,
     cashAdjustmentNote, reviewEmpty, reviewHeader, reviewFlagged, reviewChecked, reviewCashAsk, withHeading,
+    setupUi,
   };
 })();
 

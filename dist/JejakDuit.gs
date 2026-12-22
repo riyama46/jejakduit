@@ -150,6 +150,13 @@ const Classify = (() => {
     try { const a = JSON.parse(stateValue || '[]'); return Array.isArray(a) ? a.filter(Boolean).map(String) : []; } catch (e) { return []; }
   }
 
+  /** Full name -> [name, bank-masked name]; BCA masks "BUDI CONTOH" as "BUDX CONXXX". */
+  function patternsForName(name) {
+    const words = String(name || '').toUpperCase().trim().split(/\s+/).filter(Boolean).map((w) => w.replace(/[^A-Z']/g, '.'));
+    if (!words.length) return [];
+    return [words.join(' '), words.map((w) => (w.length > 3 ? w.slice(0, 3) + 'X+' : w)).join(' ')];
+  }
+
   /** True when name fully matches one of Pal's name patterns (case-insensitive, bank masking allowed by the pattern). */
   function isOwner(name, patterns) {
     const n = String(name || '').replace(/\s+/g, ' ').trim();
@@ -215,6 +222,8 @@ const Classify = (() => {
     if (p.kind === 'va' && p.ewallet) {
       const name = ewalletName(p.company) || 'e-wallet';
       main = Object.assign(base, { note: 'Top up ' + name, category_id: 'e-wallet-top-up', nature: natureOf_('e-wallet-top-up', ctx) });
+    } else if (p.kind === 'atm') {
+      main = Object.assign(base, { type: 'transfer', to_account: 'Cash', merchant: '', note: 'Tarik tunai' });
     } else if (p.kind === 'transfer' && isOwner(p.counterparty, ctx.ownerPatterns)) {
       const to = selfTarget(p.counterparty_bank, p.bank);
       main = Object.assign(base, { type: 'transfer', to_account: to, merchant: '', note: 'Transfer ke rekening sendiri' });
@@ -273,7 +282,7 @@ const Classify = (() => {
     return { row: Object.assign(row, { category_id: 'income-others', flag: 'ask_income' }), ask: 'income_type' };
   }
 
-  return { blankRow, ownerPatterns, isOwner, mentionsOwner, bankAccount, selfTarget, ewalletName, fromEmail, fromMutasiLine };
+  return { blankRow, ownerPatterns, patternsForName, isOwner, mentionsOwner, bankAccount, selfTarget, ewalletName, fromEmail, fromMutasiLine };
 })();
 
 // ===== src/Core/DateWib.js =====
@@ -559,6 +568,12 @@ const EmailParse = (() => {
     if (/qris/i.test(txType)) {
       out = base_('BCA', 'qris', when, { amount: money_(kv['total payment']), merchant: kv['payment to'] || '' });
       if (!out.merchant) return fail_('BCA', 'unknown_format');
+    } else if (/^e-?wallet/i.test(txType)) {
+      // "e-Wallet - SHOPEEPAY"; Name / Phone No. hold a phone number and are never returned.
+      const company = txType.replace(/^e-?wallet\s*-?\s*/i, '');
+      out = base_('BCA', 'va', when, { amount: money_(kv.amount || kv['total payment']), fee: money_(kv['admin fee']), company, merchant: company, ewallet: true });
+    } else if (/withdraw/i.test(trType)) {
+      out = base_('BCA', 'atm', when, { amount: money_(kv.amount) });
     } else if (/virtual account/i.test(trType)) {
       const company = kv['company/product name'] || '';
       out = base_('BCA', 'va', when, { amount: money_(kv['total payment'] || kv['bill total']), company, merchant: company, ewallet: EWALLETS.test(company) });
@@ -602,7 +617,17 @@ const EmailParse = (() => {
     return fail_('', 'unknown_sender');
   }
 
-  return { parse, htmlToLines };
+  /** Account holder from the greeting ("Hello BUDI CONTOH," / "Hai, BUDI CONTOH"), '' when absent. */
+  function greetingName(body) {
+    const flat = htmlToLines(body).map((cells) => cells.join(' '));
+    for (let i = 0; i < flat.length; i++) {
+      const m = flat[i].match(/^(?:Hello|Hi|Hai|Halo),?\s+([A-Z][A-Z.']*(?: [A-Z][A-Z.']*)+)\s*,?$/);
+      if (m) return m[1];
+    }
+    return '';
+  }
+
+  return { parse, htmlToLines, greetingName };
 })();
 
 // ===== src/Core/FastPath.js =====
@@ -2238,7 +2263,17 @@ const Gmail = (() => {
     try { if (threads_[id]) threads_[id].addLabel(label_(kind)); } catch (e) { /* label is only a trail */ }
   }
 
-  return { fetch, mark, ensureLabels, prefix };
+  /** Pal's name as the banks write it, from the greeting of a recent bank mail; '' when none. */
+  function ownerName() {
+    const threads = GmailApp.search('from:(bca@bca.co.id OR wondr@bni.co.id) newer_than:90d', 0, 5);
+    for (let i = 0; i < threads.length; i++) {
+      const name = EmailParse.greetingName(threads[i].getMessages()[0].getBody());
+      if (name) return name;
+    }
+    return '';
+  }
+
+  return { fetch, mark, ownerName, ensureLabels, prefix };
 })();
 
 // ===== src/Infra/Lock.js =====
@@ -2715,19 +2750,24 @@ function healthCheck() { return runJob_('healthCheck', HealthCheck); }
 /** Job: daily 21:00 WIB (also the Monday recap reminder). */
 function nudgeCash() { return runJob_('nudgeCash', NudgeCash); }
 
-/** Telegram webhook. Always returns empty 200; never throws back to Telegram. */
+/**
+ * Telegram webhook. Never throws back to Telegram.
+ * ContentService answers with a 302, which Telegram treats as a failure and redelivers; HtmlService
+ * answers 200 directly (DECISIONS B-014). An HtmlService page can call this project's global
+ * functions, so it is returned ONLY after the webhook key matched.
+ */
 function doPost(e) {
+  const key = e && e.parameter && e.parameter.k;
+  if (!key || key !== Props.get('WEBHOOK_KEY')) {
+    try { Log.error('doPost', 'unauthorized', 'bad webhook key', '', {}); } catch (err) { /* still answer */ }
+    return ContentService.createTextOutput('');
+  }
   try {
-    const key = e && e.parameter && e.parameter.k;
-    if (!key || key !== Props.get('WEBHOOK_KEY')) {
-      Log.error('doPost', 'unauthorized', 'bad webhook key', '', {});
-    } else {
-      Router.route(JSON.parse(e.postData.contents), deps_());
-    }
+    Router.route(JSON.parse(e.postData.contents), deps_());
   } catch (err) {
     Log.error('doPost', 'exception', err && err.message, '', {});
   }
-  return ContentService.createTextOutput('');
+  return HtmlService.createHtmlOutput('');
 }
 
 /** Health ping only. Never exposes data (SEC-1). */
@@ -3148,6 +3188,29 @@ const Messages = (() => {
   const reviewCashAsk = () => ({ text: 'Uang di dompet sekarang berapa? Balas angkanya aja, misal 150rb.' });
   const withHeading = (heading, card) => (heading ? Object.assign({}, card, { text: `${heading}\n${card.text}` }) : card);
 
+  // ---- Setup dialog in the Sheet (menu JejakDuit), see src/SetupDialog.js ----
+  const setupUi = {
+    menu: 'JejakDuit', menuSetup: 'Setup bot', menuCheck: 'Cek koneksi',
+    title: 'Setup JejakDuit',
+    intro: 'Isi tiga ini, lalu klik Hubungkan. Token dan API key cuma disimpan di Script Properties project ini.',
+    tokenLabel: 'Token bot Telegram', tokenHelp: 'Dari BotFather: kirim /newbot, lalu salin tokennya.',
+    keyLabel: 'OpenAI API key', keyHelp: 'Dari platform.openai.com/api-keys.',
+    urlLabel: 'URL Web app', urlHelp: 'Muncul setelah Deploy, berakhiran /exec.',
+    saved: 'Sudah tersimpan, kosongkan kalau tidak berubah',
+    submit: 'Hubungkan', working: 'Menghubungkan, sekitar satu menit…', openBot: 'Buka bot',
+    missing: (names) => `Belum diisi: ${names.join(', ')}. Isi lewat menu JejakDuit → Setup bot di Sheet.`,
+    badToken: 'Token Telegram ditolak. Salin ulang token dari BotFather.',
+    badKey: 'API key OpenAI ditolak. Bikin key baru di platform.openai.com/api-keys.',
+    badUrl: 'URL Web app harus berakhiran /exec. Salin dari Deploy → Manage deployments.',
+    notPublic: 'URL Web app belum bisa dibuka Telegram. Di Deploy → Manage deployments → Edit, pilih Execute as "Me" dan Who has access "Anyone".',
+    sayHi: 'Tinggal satu: buka bot barumu di Telegram, tekan Start, lalu klik Hubungkan lagi.',
+    manyChats: 'Ada beberapa chat ke bot ini. Isi ALLOWED_CHAT_ID manual di Script Properties.',
+    done: 'Selesai. Bot sudah kirim pesan ke Telegram kamu, coba balas: kopi 18rb',
+    checkOk: 'Aman. Telegram terhubung dan tidak ada error.',
+    checkNone: 'Bot belum terhubung. Buka menu JejakDuit → Setup bot.',
+    checkError: (msg, pending) => `Telegram melaporkan error: ${msg}. Pesan yang belum terkirim: ${pending}.`,
+  };
+
   return {
     line, confirmCard, mergedCard, amountSuspicious, possibleDuplicate, help, start, noAmount, llmFailed, quotaReached,
     editIgnored, sheetBusy, tooManyItems, dateUnclear, unknownCommand, buttonExpired, alreadyProcessed, notYet, cancelled, setupChecks,
@@ -3158,6 +3221,7 @@ const Messages = (() => {
     mutasiSummary, incomeType, incomeTypeDone, unreadableRow, skippedRow, INCOME_TYPES,
     balanceCard, summaryCard, summaryBadMonth, cashUsage, cashMatch, cashNoAccount, cashHeading, cashBigDiff, cashLater,
     cashAdjustmentNote, reviewEmpty, reviewHeader, reviewFlagged, reviewChecked, reviewCashAsk, withHeading,
+    setupUi,
   };
 })();
 
@@ -3271,10 +3335,11 @@ const SETUP_STATE = {
 
 function setup() {
   const need = ['TELEGRAM_BOT_TOKEN', 'OPENAI_API_KEY'].filter((k) => !Props.get(k));
-  if (need.length) throw new Error('Isi Script Properties dulu (Project Settings > Script Properties): ' + need.join(', '));
+  if (need.length) throw new Error(Messages.setupUi.missing(need));
   if (!Props.get('WEBHOOK_KEY')) Props.set('WEBHOOK_KEY', Utilities.getUuid().replace(/-/g, ''));
   if (!Props.get('ALLOWED_CHAT_ID')) Props.set('ALLOWED_CHAT_ID', detectChatId_());
   setupSheet_();
+  setupOwner_();
   setupWebhook_();
   Gmail.ensureLabels();
   installTriggers();
@@ -3293,10 +3358,17 @@ function detectChatId_() {
   });
   const list = Object.keys(ids);
   if (list.length !== 1) {
-    throw new Error(list.length ? 'Ada beberapa chat ke bot ini. Isi ALLOWED_CHAT_ID manual di Script Properties.'
-      : 'Kirim satu pesan apa saja ke bot baru di Telegram, lalu jalankan setup lagi.');
+    throw new Error(list.length ? Messages.setupUi.manyChats : Messages.setupUi.sayHi);
   }
   return list[0];
+}
+
+/** State.owner_name_patterns from the greeting in bank mails; never overwrites a value Pal filled in. */
+function setupOwner_() {
+  const row = Sheets.readAll('State').find((r) => r.key === 'owner_name_patterns');
+  if (row && Classify.ownerPatterns(row.value).length) return;
+  const patterns = Classify.patternsForName(Gmail.ownerName());
+  if (patterns.length) Store.setState('owner_name_patterns', JSON.stringify(patterns));
 }
 
 /** Sheet part only (safe to run before the bot exists). */
@@ -3372,4 +3444,115 @@ function installTriggers() {
   ScriptApp.newTrigger('healthCheck').timeBased().everyDays(1).atHour(9).nearMinute(0).create();
   ScriptApp.newTrigger('nudgeCash').timeBased().everyDays(1).atHour(21).nearMinute(0).create();
   console.log('Trigger aktif: pollBankEmails tiap 15 menit, healthCheck 09:00, nudgeCash 21:00, weeklyRecap Minggu 20:00.');
+}
+
+// ===== src/SetupDialog.js =====
+/**
+ * Setup dialog inside the Sheet: menu JejakDuit > Setup bot. Replaces Script Properties, the State
+ * edit and the "Run setup / installTriggers" steps. Secrets go in, never out: the dialog only
+ * learns whether a value is already saved.
+ */
+function onOpen() {
+  const T = Messages.setupUi;
+  SpreadsheetApp.getUi().createMenu(T.menu).addItem(T.menuSetup, 'showSetup').addItem(T.menuCheck, 'showConnection').addToUi();
+}
+
+function showSetup() {
+  const T = Messages.setupUi;
+  SpreadsheetApp.getUi().showModalDialog(HtmlService.createHtmlOutput(setupHtml_()).setWidth(460).setHeight(500), T.title);
+}
+
+/** Last webhook error as Telegram sees it. */
+function showConnection() {
+  const T = Messages.setupUi;
+  let text = T.checkNone;
+  if (Props.get('TELEGRAM_BOT_TOKEN')) {
+    const i = Telegram.api('getWebhookInfo', {});
+    if (i.url) text = i.last_error_message ? T.checkError(i.last_error_message, i.pending_update_count || 0) : T.checkOk;
+  }
+  SpreadsheetApp.getUi().alert(text);
+}
+
+/** Called by the dialog. f = {token, key, url}; empty = keep. @return {{ok, text, link?}} */
+function setupSubmit(f) {
+  const T = Messages.setupUi;
+  const val = (k) => String((f && f[k]) || '').trim();
+  let link = '';
+  try {
+    if (val('token')) Props.set('TELEGRAM_BOT_TOKEN', val('token'));
+    if (val('key')) Props.set('OPENAI_API_KEY', val('key'));
+    if (val('url')) {
+      if (!/^https:\/\/script\.google\.com\/\S+\/exec$/.test(val('url'))) return { ok: false, text: T.badUrl };
+      Props.set('WEBAPP_URL', val('url'));
+    }
+    const need = [['TELEGRAM_BOT_TOKEN', T.tokenLabel], ['OPENAI_API_KEY', T.keyLabel]].filter((p) => !Props.get(p[0])).map((p) => p[1]);
+    if (need.length) return { ok: false, text: T.missing(need) };
+    try { link = 'https://t.me/' + Telegram.api('getMe', {}).username; } catch (e) {
+      if (e.kind === 'telegram_4xx') return { ok: false, text: T.badToken };
+      throw e;
+    }
+    if (!openAiKeyOk_()) return { ok: false, text: T.badKey };
+    const url = webAppUrl_();
+    if (!url) return { ok: false, text: T.badUrl };
+    if (!webAppPublic_(url)) return { ok: false, text: T.notPublic };
+    setup();
+    return { ok: true, text: T.done, link };
+  } catch (e) {
+    return { ok: false, text: e.message, link: e.message === T.sayHi ? link : '' };
+  }
+}
+
+function openAiKeyOk_() {
+  const res = UrlFetchApp.fetch('https://api.openai.com/v1/models', { headers: { Authorization: 'Bearer ' + Props.get('OPENAI_API_KEY') }, muteHttpExceptions: true });
+  return res.getResponseCode() !== 401;
+}
+
+/** The /exec URL: pasted by Pal, or read from the deployment; '' when neither is usable. */
+function webAppUrl_() {
+  const url = Props.get('WEBAPP_URL') || ScriptApp.getService().getUrl() || '';
+  return /\/exec$/.test(url) ? url : '';
+}
+
+/** Opened without a login, like Telegram does: doGet answers "ok" only when access is Anyone. */
+function webAppPublic_(url) {
+  const res = UrlFetchApp.fetch(url, { muteHttpExceptions: true });
+  return res.getResponseCode() === 200 && res.getContentText().trim() === 'ok';
+}
+
+function setupHtml_() {
+  const T = Messages.setupUi;
+  const has = (k) => (Props.get(k) ? T.saved : '');
+  const field = (id, type, label, help, ph) =>
+    `<label for="${id}">${label}</label><input id="${id}" type="${type}" placeholder="${ph}" autocomplete="off"><p>${help}</p>`;
+  return `<!DOCTYPE html><html><head><base target="_blank"><style>
+body{font:14px/1.45 Roboto,Arial,sans-serif;color:#202124;margin:4px 8px}
+label{display:block;font-weight:500;margin-top:14px}
+input{box-sizing:border-box;width:100%;padding:9px 10px;margin-top:4px;border:1px solid #80868b;border-radius:4px;font:inherit}
+input:focus{outline:2px solid #1a73e8;border-color:#1a73e8}
+p{margin:4px 0 0;color:#5f6368;font-size:13px}
+button{margin-top:20px;padding:9px 20px;border:0;border-radius:4px;background:#1a73e8;color:#fff;font:500 14px Roboto,Arial,sans-serif;cursor:pointer}
+button:disabled{background:#9aa0a6;cursor:default}
+#out{margin-top:14px;font-size:14px;color:#202124}#out.bad{color:#b3261e}#out.ok{color:#146c2e}
+</style></head><body>
+<p>${T.intro}</p>
+<form id="f">
+${field('token', 'password', T.tokenLabel, T.tokenHelp, has('TELEGRAM_BOT_TOKEN'))}
+${field('key', 'password', T.keyLabel, T.keyHelp, has('OPENAI_API_KEY'))}
+${field('url', 'text', T.urlLabel, T.urlHelp, webAppUrl_() ? T.saved : '')}
+<button id="go">${T.submit}</button>
+</form>
+<div id="out" role="status"></div>
+<script>
+var out = document.getElementById('out'), go = document.getElementById('go');
+function show(r) {
+  go.disabled = false; out.className = r.ok ? 'ok' : 'bad'; out.textContent = r.text + ' ';
+  if (r.link) { var a = document.createElement('a'); a.href = r.link; a.textContent = ${JSON.stringify(T.openBot)}; out.appendChild(a); }
+}
+document.getElementById('f').addEventListener('submit', function (e) {
+  e.preventDefault(); go.disabled = true; out.className = ''; out.textContent = ${JSON.stringify(T.working)};
+  var v = function (id) { return document.getElementById(id).value; };
+  google.script.run.withSuccessHandler(show).withFailureHandler(function (err) { show({ ok: false, text: err.message }); })
+    .setupSubmit({ token: v('token'), key: v('key'), url: v('url') });
+});
+</script></body></html>`;
 }

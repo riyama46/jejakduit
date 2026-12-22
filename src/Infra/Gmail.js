@@ -49,5 +49,15 @@ const Gmail = (() => {
     try { if (threads_[id]) threads_[id].addLabel(label_(kind)); } catch (e) { /* label is only a trail */ }
   }
 
-  return { fetch, mark, ensureLabels, prefix };
+  /** Pal's name as the banks write it, from the greeting of a recent bank mail; '' when none. */
+  function ownerName() {
+    const threads = GmailApp.search('from:(bca@bca.co.id OR wondr@bni.co.id) newer_than:90d', 0, 5);
+    for (let i = 0; i < threads.length; i++) {
+      const name = EmailParse.greetingName(threads[i].getMessages()[0].getBody());
+      if (name) return name;
+    }
+    return '';
+  }
+
+  return { fetch, mark, ownerName, ensureLabels, prefix };
 })();

@@ -74,6 +74,12 @@ const EmailParse = (() => {
     if (/qris/i.test(txType)) {
       out = base_('BCA', 'qris', when, { amount: money_(kv['total payment']), merchant: kv['payment to'] || '' });
       if (!out.merchant) return fail_('BCA', 'unknown_format');
+    } else if (/^e-?wallet/i.test(txType)) {
+      // "e-Wallet - SHOPEEPAY"; Name / Phone No. hold a phone number and are never returned.
+      const company = txType.replace(/^e-?wallet\s*-?\s*/i, '');
+      out = base_('BCA', 'va', when, { amount: money_(kv.amount || kv['total payment']), fee: money_(kv['admin fee']), company, merchant: company, ewallet: true });
+    } else if (/withdraw/i.test(trType)) {
+      out = base_('BCA', 'atm', when, { amount: money_(kv.amount) });
     } else if (/virtual account/i.test(trType)) {
       const company = kv['company/product name'] || '';
       out = base_('BCA', 'va', when, { amount: money_(kv['total payment'] || kv['bill total']), company, merchant: company, ewallet: EWALLETS.test(company) });
@@ -117,7 +123,17 @@ const EmailParse = (() => {
     return fail_('', 'unknown_sender');
   }
 
-  return { parse, htmlToLines };
+  /** Account holder from the greeting ("Hello BUDI CONTOH," / "Hai, BUDI CONTOH"), '' when absent. */
+  function greetingName(body) {
+    const flat = htmlToLines(body).map((cells) => cells.join(' '));
+    for (let i = 0; i < flat.length; i++) {
+      const m = flat[i].match(/^(?:Hello|Hi|Hai|Halo),?\s+([A-Z][A-Z.']*(?: [A-Z][A-Z.']*)+)\s*,?$/);
+      if (m) return m[1];
+    }
+    return '';
+  }
+
+  return { parse, htmlToLines, greetingName };
 })();
 
 if (typeof module !== 'undefined') module.exports = { EmailParse };

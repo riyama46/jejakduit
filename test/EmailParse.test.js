@@ -29,6 +29,19 @@ describe('EmailParse BCA', () => {
       counterparty_bank: 'BANK MANDIRI', merchant: 'PERUMAHAN CONTOH', remarks: 'IPL Contoh', ref_no: 'REFTRF0001', txn_date: '2026-12-03', txn_time: '12:10',
     });
   });
+  it('e-Wallet top up from myBCA', () => {
+    const r = bca('bca_ewallet.html');
+    expect(r).toMatchObject({ ok: true, kind: 'va', ewallet: true, company: 'SHOPEEPAY', amount: 100000, fee: 0, ref_no: 'REFEW0001' });
+    expect(JSON.stringify(r)).not.toMatch(/0800|62800/);
+  });
+  it('cardless cash withdrawal', () => {
+    expect(bca('bca_withdraw.html')).toMatchObject({ ok: true, kind: 'atm', amount: 300000, txn_date: '2026-12-13', txn_time: '21:28', ref_no: 'REFWD0001' });
+  });
+  it('greetingName reads the account holder', () => {
+    expect(EmailParse.greetingName(fx('bca_withdraw.html'))).toBe('BUDI CONTOH');
+    expect(EmailParse.greetingName('<p>Hai, BUDI CONTOH</p><p>Terima kasih</p>')).toBe('BUDI CONTOH');
+    expect(EmailParse.greetingName('<p>Hello there,</p>')).toBe('');
+  });
   it('never returns account/card numbers', () => {
     const all = JSON.stringify(['bca_qris.html', 'bca_va_gopay.html', 'bca_transfer.html'].map(bca));
     ['9360000000000000001', '1234xxxx', '1234****', '1110000000001', '7000000000000001'].forEach((n) => expect(all).not.toContain(n));
