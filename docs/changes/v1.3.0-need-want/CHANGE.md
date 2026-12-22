@@ -64,3 +64,7 @@ Food, Barber dan Sport tidak punya label bawaan, jadi catatan baru di kategori i
 - Given potong rambut, then need; given gym, then want; given kurir, then kosong.
 - Given "yang tadi want aja", then hanya label baris itu berubah dan bisa dibalikin.
 - Given "bulan ini want habis berapa?", then jumlahnya hanya baris want, dan yang tanpa label disebut terpisah.
+
+## Catatan
+- Terpasang di Sheet Dev sejak 2026-12-22, label dan total need/want sudah dites di Telegram.
+- Di luar scope kode: atas permintaan Pal, label catatan lama di Sheet Dev disamakan dengan DEC-017 pada 2026-12-22. Label sebelumnya ada di tab "Label lama 22 Des", jangan dihapus karena itu cara mengembalikannya. Sheet produksi belum disentuh.
