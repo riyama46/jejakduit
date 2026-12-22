@@ -7,10 +7,22 @@ const Report = (() => {
   const truthy_ = (v) => v === true || String(v).toUpperCase() === 'TRUE';
   const num_ = (v) => Math.round(Number(v) || 0);
 
-  /** '' -> month of today; 'YYYY-MM' / 'YYYY-M' -> 'YYYY-MM'; anything else -> null. */
+  const D = () => (typeof DateWib !== 'undefined' ? DateWib : require('./DateWib.js').DateWib);
+
+  /**
+   * '' -> month of today; 'YYYY-MM' / 'YYYY-M' -> 'YYYY-MM'; 'nov', 'november 2025', 'bulan lalu' work too
+   * (a name without a year = the latest such month). Anything else -> null.
+   */
   function monthArg(arg, today) {
     const s = String(arg || '').trim();
     if (!s) return String(today).slice(0, 7);
+    const y = Number(String(today).slice(0, 4)); const mo = Number(String(today).slice(5, 7));
+    const ym_ = (yy, mm) => `${yy}-${String(mm).padStart(2, '0')}`;
+    if (/^(lalu|bulan (lalu|kemar[ei]n))$/i.test(s)) return mo === 1 ? ym_(y - 1, 12) : ym_(y, mo - 1);
+    if (/^bulan ini$/i.test(s)) return ym_(y, mo);
+    const named = s.match(/^([a-z]{3,9})(?:\s+(\d{4}))?$/i);
+    const mi = named && D().monthIndex(named[1]);
+    if (mi) return ym_(named[2] ? Number(named[2]) : mi > mo ? y - 1 : y, mi);
     const m = s.match(/^(\d{4})-(\d{1,2})$/);
     if (!m || Number(m[2]) < 1 || Number(m[2]) > 12) return null;
     return `${m[1]}-${m[2].padStart(2, '0')}`;

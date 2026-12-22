@@ -4,6 +4,7 @@
  */
 const Ledger = (() => {
   const D = () => (typeof DateWib !== 'undefined' ? DateWib : require('../Core/DateWib.js').DateWib);
+  const MSG = () => (typeof Messages !== 'undefined' ? Messages : require('../Messages.js').Messages);
   const DD = () => (typeof Dedup !== 'undefined' ? Dedup : require('../Core/Dedup.js').Dedup);
 
   function parseJson(s, fallback) { try { return s ? JSON.parse(s) : fallback; } catch (e) { return fallback; } }
@@ -24,12 +25,26 @@ const Ledger = (() => {
     const recent = deps.store.transactionsSince(D().addDays(String(p.txn_date).slice(0, 10), -2));
     const res = DD().findMatches(p, recent);
     if (res.kind === 'merge') {
-      const target = res.matches[0];
+      const target = Object.assign({}, res.matches[0]); // copy: "before" must survive the update
       const patch = DD().mergePatch(target, row, row.source, D().iso(deps.now()));
       if (Object.keys(patch).length) deps.store.updateTransaction(target.id, patch);
-      return { kind: 'merge', row: Object.assign({}, target, patch), patch };
+      return { kind: 'merge', row: Object.assign({}, target, patch), patch, before: target };
     }
     return { kind: res.kind, row, matches: res.matches };
+  }
+
+  /**
+   * Card for a merge the bot decided on its own, with [Bukan, catat baru]. The merge already stands, so
+   * its Pending is born resolved (never shows up in /review); it only keeps what is needed to split them.
+   */
+  function mergedCard(s, candidate, deps, o) {
+    const prev = {};
+    Object.keys(s.patch).forEach((k) => { prev[k] = s.before[k] === undefined ? '' : s.before[k]; });
+    const pid = deps.store.addPending({
+      kind: 'merge_check', txn_id: s.row.id, status: 'resolved', answer: 'merged',
+      payload_json: JSON.stringify({ candidate, target_id: s.row.id, prev }), created_at: D().iso(deps.now()),
+    });
+    return MSG().mergedCard(s.row, o, pid);
   }
 
   /**
@@ -44,7 +59,7 @@ const Ledger = (() => {
     return pid;
   }
 
-  return { parseJson, opts, settle, ask };
+  return { parseJson, opts, settle, mergedCard, ask };
 })();
 
 if (typeof module !== 'undefined') module.exports = { Ledger };

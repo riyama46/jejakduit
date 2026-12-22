@@ -19,12 +19,13 @@ const OpenAI = (() => {
             type: 'array',
             items: {
               type: 'object', additionalProperties: false,
-              required: ['amount', 'type', 'account', 'to_account', 'category_id', 'merchant', 'note', 'day', 'month', 'year', 'time'],
+              required: ['amount', 'type', 'account', 'to_account', 'category_id', 'merchant', 'note', 'date_text', 'day', 'month', 'year', 'time'],
               properties: {
                 amount: { type: 'integer', description: 'Nominal rupiah, integer. "18rb" = 18000, "dua puluh ribu" = 20000.' },
                 type: { type: 'string', enum: ['expense', 'income', 'transfer'] },
                 account: acc, to_account: acc,
                 category_id: nullable('string'), merchant: { type: 'string' }, note: { type: 'string', description: 'Deskripsi singkat item, kata-kata Pal.' },
+                date_text: Object.assign(nullable('string'), { description: 'Kata waktu relatif persis seperti ditulis: "kemarin", "2 hari lalu", "senin lalu", "semalam". null kalau tidak ada.' }),
                 day: nullable('integer'), month: nullable('integer'),
                 year: Object.assign(nullable('integer'), { description: 'Hanya kalau tahun ditulis eksplisit. Jangan menebak.' }),
                 time: Object.assign(nullable('string'), { description: 'HH:mm kalau disebut' }),
@@ -43,7 +44,7 @@ const OpenAI = (() => {
       'Kamu parser transaksi keuangan pribadi (Rupiah). Keluarkan daftar item sesuai schema.',
       `Sekarang: ${ctx.now} (WIB). Hari ini ${ctx.today}.`,
       `Akun valid: ${ctx.accounts.join(', ')}. Kalau akun tidak disebut, isi null (default ${ctx.defaultAccount}). "cash"/"tunai" = Cash.`,
-      'Tanggal: isi day/month hanya kalau disebut tanggal tertentu; "kemarin", "tadi" dll biarkan day/month null. year hanya kalau tahun tertulis.',
+      'Tanggal: isi day/month hanya kalau disebut tanggal tertentu; waktu relatif ("kemarin", "tadi", "senin lalu") salin ke date_text per item dan biarkan day/month null. year hanya kalau tahun tertulis.',
       'amount selalu integer rupiah > 0. Jangan mengarang item tanpa nominal. Transfer antar akun sendiri: type transfer + to_account. Tarik tunai = transfer ke Cash.',
       'Satu pesan bisa banyak item. Jangan gabungkan item.',
       'Kategori (id (type): name; alias):', cats,
@@ -134,9 +135,19 @@ const OpenAI = (() => {
     };
   }
 
+  /** Telegram may serve files as application/octet-stream, which OpenAI rejects: tell the type from the bytes. */
+  function imageType_(type, bytes) {
+    if (/^image\//.test(type || '')) return type;
+    const b = bytes.slice(0, 4).map((x) => x & 255);
+    if (b[0] === 0x89 && b[1] === 0x50) return 'image/png';
+    if (b[0] === 0x52 && b[1] === 0x49) return 'image/webp';
+    return 'image/jpeg';
+  }
+
   /** Receipt / bank screenshot / mutasi photo. blob = downloaded Telegram file (never its URL). */
   function parseImage(blob, caption, ctx) {
-    const dataUrl = 'data:' + (blob.getContentType() || 'image/jpeg') + ';base64,' + Utilities.base64Encode(blob.getBytes());
+    const bytes = blob.getBytes();
+    const dataUrl = 'data:' + imageType_(blob.getContentType(), bytes) + ';base64,' + Utilities.base64Encode(bytes);
     const prompt = [
       'Kamu membaca foto keuangan pribadi (Indonesia, Rupiah). Isi schema.',
       `Hari ini ${ctx.today} (WIB). Jangan menebak tahun: isi year hanya kalau tercetak.`,

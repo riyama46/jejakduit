@@ -62,14 +62,32 @@ describe('/summary', () => {
     send(h, '/summary 2025-01');
     expect(lastSent(h).text).toBe('Belum ada transaksi di Januari 2025.');
     send(h, '/summary kemarin');
-    expect(lastSent(h).text).toBe('Format bulannya YYYY-MM, misal /summary 2026-11.');
+    expect(lastSent(h).text).toBe('Bulannya nggak kebaca. Contoh: /summary nov atau /summary 2026-11.');
   });
 });
 
 describe('/cash (CashCheck)', () => {
-  it('no number -> usage', () => {
+  it('/cash from the menu asks, and the next bare number answers', () => {
     const h = setup();
     send(h, '/cash');
+    expect(lastSent(h).text).toBe('Uang di dompet sekarang berapa? Balas angkanya aja, misal 150rb.');
+    send(h, '/cash'); // asked twice: still one open question
+    expect(h.pending).toHaveLength(1);
+    send(h, '150rb');
+    expect(h.tx[0]).toMatchObject({ type: 'expense', amount: 50000, category_id: 'unrecorded-cash' });
+    expect(h.pending[0].status).toBe('resolved');
+  });
+  it('"150" is not taken as Rp150; "Rp150" is', () => {
+    const h = setup();
+    send(h, '/cash 150');
+    expect(h.tx).toHaveLength(0);
+    expect(lastSent(h).text).toBe('Rp150 kecil banget. Kalau maksudnya Rp150.000, kirim 150rb. Kalau memang segitu, kirim Rp150.');
+    send(h, '/cash Rp150');
+    expect(h.tx[0]).toMatchObject({ amount: 199850 });
+  });
+  it('unreadable number -> usage', () => {
+    const h = setup();
+    send(h, '/cash banyak');
     expect(lastSent(h).text).toBe('Tulis uang di dompet sekarang, contoh /cash 150rb.');
   });
   it('same amount -> Pas', () => {
@@ -149,7 +167,7 @@ describe('/review', () => {
     send(h, '/review');
     const texts = h.sent.map((c) => c.text);
     expect(texts[0]).toBe('Ada 4 hal perlu dicek:\n• Email BCA format baru, belum bisa aku baca: "Internet Transaction Journal" (9 Des). Catat manual kalau perlu.');
-    expect(texts[1]).toBe('Rp59 kecil banget. Maksudnya Rp59.000?');
+    expect(texts[1]).toBe('Rp59 untuk "potong rambut" kecil banget. Maksudnya Rp59.000?');
     expect(h.pending[0].tg_message_id).toBe(102);
     expect(texts[2]).toBe('Kategorinya belum pasti:\n− Rp32.000 KOPI CONTOH 49 · BCA · Others · 5 Des · email');
     expect(h.sent[2].keyboard[0].map((b) => b.callback_data)).toEqual(['c|T0001', 'rv|T0001']);

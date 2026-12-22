@@ -32,7 +32,9 @@ const Store = (() => {
     setState(key, cur + 1);
   }
 
-  const tx_ = () => Sheets.readAll('Transactions');
+  // Transactions is read several times per update; one read per execution is enough until this bot writes.
+  let txRows_ = null;
+  const tx_ = () => (txRows_ = txRows_ || Sheets.readAll('Transactions'));
   function transactionsSince(ymd) { return tx_().filter((r) => String(r.txn_date) >= ymd); }
   function getTransaction(id) { return tx_().find((r) => r.id === id) || null; }
   function nextId_(rows, prefix, width) {
@@ -45,13 +47,15 @@ const Store = (() => {
   /** Assigns T-ids from the current max inside the lock, then appends. */
   function appendTransactions(rows) {
     return Lock.withLock(() => {
+      txRows_ = null; // ids must come from the Sheet as it is inside the lock
       const next = nextId_(tx_(), 'T', 4);
       const withIds = rows.map((r, i) => Object.assign({ id: next(i) }, r));
       Sheets.append('Transactions', withIds);
+      txRows_ = null;
       return withIds;
     });
   }
-  function updateTransaction(id, patch) { return Lock.withLock(() => Sheets.updateBy('Transactions', 'id', id, patch)); }
+  function updateTransaction(id, patch) { return Lock.withLock(() => { txRows_ = null; return Sheets.updateBy('Transactions', 'id', id, patch); }); }
 
   function addPending(p) {
     return Lock.withLock(() => {

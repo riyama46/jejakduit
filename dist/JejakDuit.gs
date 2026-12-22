@@ -361,6 +361,19 @@ const DateWib = (() => {
     const t = String(text || '').toLowerCase();
     const today = ymd(now);
     let m;
+    // Weekday: "senin lalu", "hari minggu", or at the start ("jumat makan 20rb"). Latest one before today.
+    m = t.match(/\b(?:(hari)\s+)?(senin|selasa|rabu|kamis|jumat|jum'at|sabtu|minggu)(?:\s+(lalu|kemar[ei]n))?\b/);
+    if (m && (m[1] || (m[2] !== 'minggu' && (m[3] || /^\s*$/.test(t.slice(0, m.index)))))) {
+      const dow = { minggu: 0, senin: 1, selasa: 2, rabu: 3, kamis: 4, jumat: 5, "jum'at": 5, sabtu: 6 }[m[2]];
+      const back = (new Date(ymdToUtc_(today)).getUTCDay() - dow + 7) % 7 || 7;
+      return { date: addDays(today, -back), matched: m[0] };
+    }
+    if ((m = t.match(/\b(minggu|pekan|bulan|tahun) (?:lalu|kemar[ei]n)\b/))) return { ask: true, reason: 'date_unclear', matched: m[0] };
+    if ((m = t.match(/\b(\d{1,2}|dua|tiga|empat|lima|enam|tujuh) hari (?:yang )?lalu\b/))) {
+      const n = Number(m[1]) || { dua: 2, tiga: 3, empat: 4, lima: 5, enam: 6, tujuh: 7 }[m[1]];
+      if (n) return { date: addDays(today, -n), matched: m[0] };
+    }
+    if ((m = t.match(/\bsemal[ae]m\b/))) return { date: addDays(today, -1), matched: m[0] };
     if ((m = t.match(/\bkemar[ei]n lusa\b/))) return { date: addDays(today, -2), matched: m[0] };
     if ((m = t.match(/\bkemar[ei]n\b/))) return { date: addDays(today, -1), matched: m[0] };
     if ((m = t.match(/\b(hari ini|tadi(?: pagi| siang| sore| malam)?)\b/))) return { date: today, matched: m[0] };
@@ -474,9 +487,9 @@ const Dedup = (() => {
     return patch;
   }
 
-  /** Same Telegram photo sent twice (batch_id S<file_unique_id>). */
+  /** Same Telegram photo sent twice (batch_id S<file_unique_id>). Undone rows don't count, so Pal can retry a misread photo. */
   function samePhoto(fileUniqueId, rows) {
-    return (rows || []).some((r) => r.batch_id === 'S' + fileUniqueId);
+    return (rows || []).some((r) => r.status !== 'void' && r.batch_id === 'S' + fileUniqueId);
   }
 
   return { findMatches, mergePatch, samePhoto, BANK_ACCOUNTS };
@@ -626,6 +639,12 @@ const FastPath = (() => {
   const ACCOUNT_SUFFIX = /\s+(?:(?:pakai|pake|pkai|via|lewat|dari)\s+)?(koperasi ssr|koperasi|cash|tunai|bca|bni|jago)$/i;
   const AMOUNT_SUFFIX = /\s+((?:rp\.?|idr)?\s*\d[\d.,]*\s*(?:rb|ribu|k|jt|juta)?)$/i;
 
+  const PREFIX_AMOUNT = /^((?:rp\.?|idr)?\s*\d[\d.,]*\s*(?:rb|ribu|k|jt|juta)?)\s+(.+)$/i;
+  const NUMBER_WORD = /\d|ribu|rebu|juta|ratus|puluh|belas|perak|goceng|seceng|ceceng|noceng|cepe|gope|ceban|noban|goban|gocap|jigo|pego|\b(satu|dua|tiga|empat|lima|enam|tujuh|delapan|sembilan|sebelas)\b/i;
+
+  /** False when the text has no number in digits or words: no amount to find, so no AI call needed. */
+  function mentionsNumber(text) { return NUMBER_WORD.test(String(text || '')); }
+
   /** Account name mentioned anywhere in the text, or null. */
   function detectAccount(text) {
     const hit = ACCOUNTS.find(([re]) => re.test(String(text || '')));
@@ -637,10 +656,15 @@ const FastPath = (() => {
     let account = null;
     const am = s.match(ACCOUNT_SUFFIX);
     if (am) { account = detectAccount(am[1]); s = s.slice(0, am.index); }
-    const m = s.match(AMOUNT_SUFFIX);
-    if (!m) return null;
+    let m = s.match(AMOUNT_SUFFIX);
+    let desc = m && s.slice(0, m.index).trim();
+    if (!m) { // "18rb kopi": only when the number is clearly money ("2 kopi" is a count)
+      m = s.match(PREFIX_AMOUNT);
+      const p = m && amount_().parse(m[1]);
+      if (!p || p.suspicious || /\d/.test(m[2])) return null;
+      desc = m[2].trim();
+    }
     const parsed = amount_().parse(m[1]);
-    const desc = s.slice(0, m.index).trim();
     if (!parsed || !/[a-z]/i.test(desc) || desc.split(' ').length > 5) return null;
     if (NOT_EXPENSE.test(desc)) return null;
     if (detectAccount(desc)) return null; // account in the middle: not simple
@@ -648,26 +672,38 @@ const FastPath = (() => {
   }
 
   /**
+   * Dates are read per item: a date phrase counts for its own item and the ones after it; a phrase at
+   * the very end of the message counts for all items. dateText = the phrase ('' = none).
    * @param {string} text
-   * @return {{items:{desc:string, amount:number, suspicious:boolean, account:string|null}[], truncated:boolean}|null}
+   * @return {{items:{desc:string, amount:number, suspicious:boolean, account:string|null, dateText:string}[], truncated:boolean}|null}
    */
   function parse(text) {
-    let t = String(text || '').trim();
+    const t = String(text || '').trim();
     if (!t || t.length > 1000) return null;
-    const rel = date_().relative(t, new Date());
-    if (rel && rel.matched) t = t.replace(new RegExp(rel.matched.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'), ' ');
     const segs = t.split(/,(?!\d)|;|\n|\s+(?:dan|sama|&)\s+/i).map((x) => x.trim()).filter(Boolean);
     if (!segs.length) return null;
     const items = [];
-    for (const seg of segs) {
+    let dateText = '';
+    let trailing = false;
+    for (let seg of segs) {
+      const rel = date_().relative(seg, new Date());
+      if (rel) {
+        const at = seg.toLowerCase().indexOf(rel.matched);
+        trailing = !dateText && items.length > 0 && at + rel.matched.length === seg.length;
+        dateText = rel.matched;
+        seg = (seg.slice(0, at) + ' ' + seg.slice(at + rel.matched.length)).trim();
+        if (!seg) continue;
+      } else trailing = false;
       const it = segment_(seg);
       if (!it) return null;
-      items.push(it);
+      items.push(Object.assign(it, { dateText }));
     }
+    if (!items.length) return null;
+    if (trailing) items.forEach((it) => { it.dateText = dateText; });
     return { items: items.slice(0, MAX_ITEMS), truncated: items.length > MAX_ITEMS };
   }
 
-  return { parse, detectAccount, MAX_ITEMS };
+  return { parse, detectAccount, mentionsNumber, MAX_ITEMS };
 })();
 
 // ===== src/Core/Health.js =====
@@ -818,10 +854,22 @@ const Report = (() => {
   const truthy_ = (v) => v === true || String(v).toUpperCase() === 'TRUE';
   const num_ = (v) => Math.round(Number(v) || 0);
 
-  /** '' -> month of today; 'YYYY-MM' / 'YYYY-M' -> 'YYYY-MM'; anything else -> null. */
+  const D = () => (typeof DateWib !== 'undefined' ? DateWib : require('./DateWib.js').DateWib);
+
+  /**
+   * '' -> month of today; 'YYYY-MM' / 'YYYY-M' -> 'YYYY-MM'; 'nov', 'november 2025', 'bulan lalu' work too
+   * (a name without a year = the latest such month). Anything else -> null.
+   */
   function monthArg(arg, today) {
     const s = String(arg || '').trim();
     if (!s) return String(today).slice(0, 7);
+    const y = Number(String(today).slice(0, 4)); const mo = Number(String(today).slice(5, 7));
+    const ym_ = (yy, mm) => `${yy}-${String(mm).padStart(2, '0')}`;
+    if (/^(lalu|bulan (lalu|kemar[ei]n))$/i.test(s)) return mo === 1 ? ym_(y - 1, 12) : ym_(y, mo - 1);
+    if (/^bulan ini$/i.test(s)) return ym_(y, mo);
+    const named = s.match(/^([a-z]{3,9})(?:\s+(\d{4}))?$/i);
+    const mi = named && D().monthIndex(named[1]);
+    if (mi) return ym_(named[2] ? Number(named[2]) : mi > mo ? y - 1 : y, mi);
     const m = s.match(/^(\d{4})-(\d{1,2})$/);
     if (!m || Number(m[2]) < 1 || Number(m[2]) > 12) return null;
     return `${m[1]}-${m[2].padStart(2, '0')}`;
@@ -903,11 +951,10 @@ const AccountChange = (() => {
 /**
  * Cards: rebuild a ConfirmCard after Kategori/Akun/Undo, editing the same message
  * (APP_FLOW navigation: "ConfirmCard versi update (edit pesan yang sama)").
- * The card's row ids come from its keyboard; they are remembered while a picker replaces it.
+ * What the card was comes from its keyboard and text; it is remembered while a picker replaces it.
  */
 const Cards = (() => {
   const MSG = () => (typeof Messages !== 'undefined' ? Messages : require('../Messages.js').Messages);
-  const EMAIL = '@email';
   const D = () => (typeof DateWib !== 'undefined' ? DateWib : require('../Core/DateWib.js').DateWib);
 
   /** T-ids referenced by an inline keyboard, in order, unique. */
@@ -926,28 +973,64 @@ const Cards = (() => {
     return { today: D().ymd(deps.now()), categoryName: (id) => names[id] || id };
   }
 
-  /** Before showing a picker on this message, remember which rows the card holds. */
-  function remember(cb, deps) {
-    const ids = idsFromKeyboard(cb.keyboard);
-    if (deps.store.cardIds(cb.message_id)) return;
-    const email = (cb.keyboard || []).some((r) => r.some((b) => /^m\|/.test(String(b.callback_data || ''))));
-    if (email) deps.store.rememberCard(cb.message_id, [EMAIL].concat(ids));
-    else if (ids.length > 1) deps.store.rememberCard(cb.message_id, ids);
+  /**
+   * What a card is, read from its buttons: e email batch, l /last, s mutasi, r /review row, d merged, c confirm.
+   * '' = a picker or question, whose text and rows must not be taken for a card.
+   */
+  function kindOf_(keyboard) {
+    const data = [];
+    (keyboard || []).forEach((row) => row.forEach((b) => data.push(String(b.callback_data || '').split('|'))));
+    const has = (op) => data.find((d) => d[0] === op);
+    if (!data.length || ['x', 'cg', 'cs', 'as'].some(has)) return '';
+    if (has('rv')) return 'r';
+    if (has('m')) return has('m')[2] || 'e';
+    if (has('p')) return has('c') || has('a') ? 'd' : '';
+    return 'c';
   }
 
-  /** Edit the message back to the ConfirmCard of its rows. */
-  function restore(cb, fallbackId, deps, note) {
+  /** Lines above the rows (voice transcript, receipt or mutasi summary), so an edit does not lose them. */
+  function headingOf_(text) {
+    const lines = String(text || '').split('\n');
+    const i = lines.findIndex((l) => /^(Dicatat|Dibatalkan|Sudah ada|\d+ transaksi |\d+\. |[−+⇄] )/.test(l));
+    return i > 0 ? lines.slice(0, i).join('\n') : '';
+  }
+
+  /** Card of the tapped message: {kind, heading (plain text), ids} or null when it cannot be told. */
+  function read_(cb, deps) {
     const stored = deps.store.cardIds(cb.message_id);
-    const email = !!stored && stored[0] === EMAIL;
-    const ids = stored ? stored.filter((x) => x !== EMAIL) : idsFromKeyboard(cb.keyboard);
-    const list = ids.length ? ids : [fallbackId];
+    if (stored && /^@/.test(stored[0])) return { kind: stored[0].charAt(1), heading: decodeURIComponent(stored[0].slice(2)), ids: stored.slice(1) };
+    const kind = kindOf_(cb.keyboard);
+    const ids = idsFromKeyboard(cb.keyboard);
+    return kind && ids.length ? { kind, heading: headingOf_(cb.text), ids } : null;
+  }
+
+  /** Before this message changes, remember what the card was and which rows it holds. */
+  function remember(cb, deps) {
+    if (deps.store.cardIds(cb.message_id)) return;
+    const card = read_(cb, deps);
+    if (card) deps.store.rememberCard(cb.message_id, ['@' + card.kind + encodeURIComponent(card.heading)].concat(card.ids));
+  }
+
+  /** Edit the message back to the card it was, with current row values. */
+  function restore(cb, fallbackId, deps, note) {
+    const card = read_(cb, deps) || { kind: 'c', heading: '', ids: [] };
+    const list = card.ids.slice();
     if (list.indexOf(fallbackId) < 0) list.push(fallbackId);
     const rows = list.map((id) => deps.store.getTransaction(id)).filter(Boolean);
     const o = opts(deps.store.context(), deps);
-    deps.tg.edit(cb.chat_id, cb.message_id, email ? MSG().emailBatchCard(rows, o, note) : MSG().confirmCard(rows, o, note));
+    const M = MSG();
+    let out;
+    if (card.kind === 'e') out = M.emailBatchCard(rows, o, note);
+    else if (card.kind === 'l') out = M.lastList(rows, o, note);
+    else if (card.kind === 's') out = M.mutasiRows(rows, o, note);
+    else if (card.kind === 'd') out = M.mergedCard(rows[0], o, '', note);
+    else if (card.kind === 'r' && rows[0].flag && rows[0].status === 'ok') out = M.reviewFlagged(rows[0], o);
+    else out = M.confirmCard(rows, o, note);
+    const heading = card.kind === 'r' ? '' : typeof Fmt !== 'undefined' ? Fmt.esc(card.heading) : require('../Fmt.js').Fmt.esc(card.heading);
+    deps.tg.edit(cb.chat_id, cb.message_id, M.withHeading(heading, out));
   }
 
-  /** [Ubah #n] on an EmailBatchCard: show the row menu on the same message. */
+  /** [Ubah #n] on a list card: show the row menu on the same message. */
   function menu(parts, cb, deps) {
     const row = deps.store.getTransaction(parts[1]);
     if (!row || row.status !== 'ok') { deps.tg.answerCallback(cb.callback_id, MSG().buttonExpired()); return true; }
@@ -1014,6 +1097,11 @@ const CashCheck = (() => {
    * Resolves every open cash_check Pending with answer = counted.
    */
   function check(counted, chatId, deps, src) {
+    // "150" almost always means 150rb. "Rp150" is taken literally.
+    if (counted > 0 && counted < 1000 && !/rp/i.test((src && src.text) || '')) {
+      deps.tg.send(chatId, MSG().cashSmall(counted));
+      return { status: 'done' };
+    }
     deps.store.openPending().filter((p) => p.kind === 'cash_check').forEach((p) => deps.store.resolvePending(p.id, String(counted)));
     const recorded = recordedCash_(deps);
     if (recorded === null) { deps.tg.send(chatId, MSG().cashNoAccount()); return { status: 'done' }; }
@@ -1030,6 +1118,12 @@ const CashCheck = (() => {
   /** /cash <angka> */
   function command(msg, deps) {
     const arg = String(msg.text).trim().split(/\s+/).slice(1).join(' ');
+    if (!arg) { // tapped from the menu: ask, the next bare number answers it
+      const open = deps.store.openPending().find((p) => p.kind === 'cash_check');
+      const pid = open ? open.id : deps.store.addPending({ kind: 'cash_check', payload_json: JSON.stringify({ source: 'command' }), created_at: D().iso(deps.now()) });
+      deps.store.setPendingMessage(pid, deps.tg.send(msg.chat_id, MSG().reviewCashAsk()));
+      return { status: 'done' };
+    }
     const counted = parseCount(arg);
     if (counted === null) { deps.tg.send(msg.chat_id, MSG().cashUsage()); return { status: 'done' }; }
     return check(counted, msg.chat_id, deps, msg);
@@ -1129,7 +1223,7 @@ const Commands = (() => {
 
   function summary_(msg, deps) {
     const today = D().ymd(deps.now());
-    const ym = RP().monthArg(String(msg.text).trim().split(/\s+/)[1] || '', today);
+    const ym = RP().monthArg(String(msg.text).trim().split(/\s+/).slice(1).join(' '), today);
     if (!ym) { deps.tg.send(msg.chat_id, MSG().summaryBadMonth()); return { status: 'done' }; }
     const s = RP().summarize(deps.store.transactionsSince(ym + '-01'), ym);
     deps.tg.send(msg.chat_id, MSG().summaryCard(ym, s, LG().opts(deps.store.context(), today)));
@@ -1179,6 +1273,7 @@ const EmailIngest = (() => {
   const ST = () => (typeof SelfTransfer !== 'undefined' ? SelfTransfer : require('./SelfTransfer.js').SelfTransfer);
   const MSG = () => (typeof Messages !== 'undefined' ? Messages : require('../Messages.js').Messages);
   const D = () => (typeof DateWib !== 'undefined' ? DateWib : require('../Core/DateWib.js').DateWib);
+  const MAX_PER_CARD = 10;
   const SILENT = { disable_notification: true };
 
   /** @return {{written:number, merged:number, asked:number, unparsed:number, skipped:number, error?:string}} */
@@ -1220,10 +1315,10 @@ const EmailIngest = (() => {
             out.asked++;
             const o = LG().opts(ctx, D().ymd(deps.now()));
             LG().ask('possible_duplicate', { candidate: row, match_ids: s.matches.map((x) => x.id) }, chatId, deps,
-              (pid) => MSG().possibleDuplicate(pid, row, s.matches, o));
+              (pid) => MSG().possibleDuplicate(pid, row, s.matches, o), SILENT);
           } else toWrite.push(row);
         });
-        if (c.ask) { out.asked++; ST().ask(c.ask.row, 'to', chatId, deps); }
+        if (c.ask) { out.asked++; ST().ask(c.ask.row, 'to', chatId, deps, SILENT); }
         if (toWrite.length) fresh.push.apply(fresh, deps.store.appendTransactions(toWrite));
         deps.gmail.mark(m.id, 'processed');
       } catch (e) {
@@ -1235,7 +1330,8 @@ const EmailIngest = (() => {
     out.written = fresh.length;
     if (fresh.length) {
       const o = LG().opts(ctx, D().ymd(deps.now()));
-      deps.tg.send(chatId, MSG().emailBatchCard(fresh, o), SILENT);
+      // A first run can bring in a week of mail: keep each card readable and under Telegram's 4096 characters.
+      for (let i = 0; i < fresh.length; i += MAX_PER_CARD) deps.tg.send(chatId, MSG().emailBatchCard(fresh.slice(i, i + MAX_PER_CARD), o), SILENT);
     }
     return out;
   }
@@ -1279,6 +1375,7 @@ const HealthCheck = (() => {
  */
 const Ledger = (() => {
   const D = () => (typeof DateWib !== 'undefined' ? DateWib : require('../Core/DateWib.js').DateWib);
+  const MSG = () => (typeof Messages !== 'undefined' ? Messages : require('../Messages.js').Messages);
   const DD = () => (typeof Dedup !== 'undefined' ? Dedup : require('../Core/Dedup.js').Dedup);
 
   function parseJson(s, fallback) { try { return s ? JSON.parse(s) : fallback; } catch (e) { return fallback; } }
@@ -1299,12 +1396,26 @@ const Ledger = (() => {
     const recent = deps.store.transactionsSince(D().addDays(String(p.txn_date).slice(0, 10), -2));
     const res = DD().findMatches(p, recent);
     if (res.kind === 'merge') {
-      const target = res.matches[0];
+      const target = Object.assign({}, res.matches[0]); // copy: "before" must survive the update
       const patch = DD().mergePatch(target, row, row.source, D().iso(deps.now()));
       if (Object.keys(patch).length) deps.store.updateTransaction(target.id, patch);
-      return { kind: 'merge', row: Object.assign({}, target, patch), patch };
+      return { kind: 'merge', row: Object.assign({}, target, patch), patch, before: target };
     }
     return { kind: res.kind, row, matches: res.matches };
+  }
+
+  /**
+   * Card for a merge the bot decided on its own, with [Bukan, catat baru]. The merge already stands, so
+   * its Pending is born resolved (never shows up in /review); it only keeps what is needed to split them.
+   */
+  function mergedCard(s, candidate, deps, o) {
+    const prev = {};
+    Object.keys(s.patch).forEach((k) => { prev[k] = s.before[k] === undefined ? '' : s.before[k]; });
+    const pid = deps.store.addPending({
+      kind: 'merge_check', txn_id: s.row.id, status: 'resolved', answer: 'merged',
+      payload_json: JSON.stringify({ candidate, target_id: s.row.id, prev }), created_at: D().iso(deps.now()),
+    });
+    return MSG().mergedCard(s.row, o, pid);
   }
 
   /**
@@ -1319,7 +1430,7 @@ const Ledger = (() => {
     return pid;
   }
 
-  return { parseJson, opts, settle, ask };
+  return { parseJson, opts, settle, mergedCard, ask };
 })();
 
 // ===== src/Flows/Mutasi.js =====
@@ -1338,6 +1449,7 @@ const Mutasi = (() => {
   const BANKS = ['BCA', 'BNI', 'Jago'];
   const INCOME_CATS = ['income-split-refund', 'income-freelance', 'income-sales', 'income-others'];
   const MAX_UNREADABLE_CARDS = 3;
+  const MAX_ROWS_PER_CARD = 20;
   /** Account/card numbers never reach the Sheet (SEC-1): long digit runs in free text are masked. */
   const mask_ = (s) => String(s || '').replace(/\d[\d -]{6,}\d/g, (m) => '••' + m.replace(/\D/g, '').slice(-3));
 
@@ -1402,7 +1514,8 @@ const Mutasi = (() => {
 
     if (mode === 'mutasi') {
       if (info.to) deps.store.setState('last_verified_' + account, info.to);
-      deps.tg.send(msg.chat_id, MSG().mutasiSummary(info, written, o));
+      deps.tg.send(msg.chat_id, MSG().mutasiSummary(info, written.slice(0, MAX_ROWS_PER_CARD), o));
+      for (let i = MAX_ROWS_PER_CARD; i < written.length; i += MAX_ROWS_PER_CARD) deps.tg.send(msg.chat_id, MSG().mutasiRows(written.slice(i, i + MAX_ROWS_PER_CARD), o));
     } else {
       if (written.length) deps.tg.send(msg.chat_id, MSG().confirmCard(written, o));
       merged.forEach((r) => deps.tg.send(msg.chat_id, MSG().mergedCard(r, o)));
@@ -1410,7 +1523,7 @@ const Mutasi = (() => {
     }
     questions.forEach((q) => ask_(q, msg.chat_id, deps, o));
     unreadable.slice(0, MAX_UNREADABLE_CARDS).forEach((raw) => {
-      LG().ask('unreadable_row', { raw: String(raw || '').slice(0, 80), account }, msg.chat_id, deps, (pid) => MSG().unreadableRow(pid, raw));
+      LG().ask('unreadable_row', { raw: String(raw || '').slice(0, 80), account }, msg.chat_id, deps, (pid) => MSG().unreadableRow(pid, raw, account));
     });
     return { info, written };
   }
@@ -1614,7 +1727,7 @@ const PhotoEntry = (() => {
     const o = LG().opts(deps.store.context(), D().ymd(deps.now()));
     const s = LG().settle(row, deps);
     let card; let pid;
-    if (s.kind === 'merge') card = MSG().mergedCard(s.row, o);
+    if (s.kind === 'merge') card = LG().mergedCard(s, row, deps, o);
     else if (s.kind === 'ambiguous') {
       pid = deps.store.addPending({ kind: 'possible_duplicate', payload_json: JSON.stringify({ candidate: row, match_ids: s.matches.map((m) => m.id) }), created_at: D().iso(deps.now()) });
       card = MSG().possibleDuplicate(pid, row, s.matches, o);
@@ -1673,9 +1786,10 @@ const Review = (() => {
     const M = MSG();
     const c = pl.candidate;
     switch (p.kind) {
-      case 'amount_suspicious': return c ? M.amountSuspicious(p.id, c.amount) : null;
+      case 'amount_suspicious': return c ? M.amountSuspicious(p.id, c.amount, c.note) : null;
       case 'possible_duplicate': {
-        const matches = (pl.match_ids || []).map((id) => deps.store.getTransaction(id)).filter((r) => r && r.status === 'ok');
+        // Keep positions: a button's option is the index in match_ids.
+        const matches = (pl.match_ids || []).map((id) => deps.store.getTransaction(id)).map((r) => (r && r.status === 'ok' ? r : null));
         return c ? M.withHeading(pl.heading, M.possibleDuplicate(p.id, c, matches, o)) : null;
       }
       case 'self_transfer_target': case 'self_transfer_source':
@@ -1687,7 +1801,7 @@ const Review = (() => {
         return row && row.status === 'ok' ? M.incomeType(p.id, row) : null;
       }
       case 'mutasi_account': return M.mutasiAccount(p.id, pl.options || []);
-      case 'unreadable_row': return M.unreadableRow(p.id, pl.raw);
+      case 'unreadable_row': return M.unreadableRow(p.id, pl.raw, pl.account);
       case 'cash_big_diff': return M.cashBigDiff(p.id, pl.amount);
       case 'cash_check': return M.reviewCashAsk();
       default: return null;
@@ -1870,12 +1984,12 @@ const TextEntry = (() => {
     const msgDate = D().fromUnix(msg.date);
     const fp = FP().parse(msg.text);
     if (fp) {
-      const rel = D().relative(msg.text, msgDate);
       return {
         truncated: fp.truncated,
-        items: fp.items.map((i) => ({ desc: i.desc, amount: i.amount, account: i.account, type: 'expense', relativeDate: rel, confidence: 1 })),
+        items: fp.items.map((i) => ({ desc: i.desc, amount: i.amount, account: i.account, type: 'expense', relativeDate: i.dateText ? D().relative(i.dateText, msgDate) : null, confidence: 1 })),
       };
     }
+    if (!FP().mentionsNumber(msg.text)) return { items: [] }; // "halo", "ok": answer right away, no AI
     const monthKey = 'llm_calls_' + D().ymd(deps.now()).slice(0, 7);
     if (Number(ctx.state[monthKey] || 0) >= Number(ctx.state.llm_monthly_cap || 1500)) return { quota: true };
     deps.tg.typing(msg.chat_id);
@@ -1887,8 +2001,15 @@ const TextEntry = (() => {
     const items = (res.items || []).filter((i) => Number.isInteger(i.amount) && i.amount > 0).map((i) => ({
       desc: i.note || i.merchant || '', merchant: i.merchant || '', amount: i.amount, type: i.type, account: i.account,
       to_account: i.to_account, category_id: i.category_id, day: i.day, month: i.month, year: i.year, time: i.time || '',
-      confidence: 0.9,
+      dateText: i.date_text || '', confidence: 0.9,
     }));
+    // Relative dates are computed here, not by the AI. No date on any item -> look in the whole message.
+    const dated = items.some((i) => i.dateText || (i.day && i.month));
+    items.forEach((i) => {
+      if (i.day && i.month) return;
+      if (i.dateText) i.relativeDate = D().relative(i.dateText, msgDate) || { ask: true };
+      else if (!dated) i.relativeDate = D().relative(msg.text, msgDate);
+    });
     const max = FP().MAX_ITEMS;
     return { items: items.slice(0, max), truncated: items.length > max };
   }
@@ -1904,6 +2025,8 @@ const TextEntry = (() => {
       if (cash) return cash;
     }
     const deps = withHeading_(msg, deps0);
+    const only = CC().parseCount(msg.text);
+    if (only) { deps.tg.send(msg.chat_id, MSG().amountOnly(only)); return { status: 'done' }; }
     const ctx = deps.store.context();
     const today = D().ymd(D().fromUnix(msg.date));
     const opts = cardOpts_(ctx, today);
@@ -1922,9 +2045,9 @@ const TextEntry = (() => {
     parsed.items.forEach((item) => {
       const c = buildCandidate_(item, msg, ctx, deps.now());
       if (c.question === 'date_unclear') { deps.tg.send(msg.chat_id, MSG().dateUnclear(c.desc)); return; }
-      if (c.suspicious) { ask_('amount_suspicious', c.row, [], msg, deps, opts); return; }
+      if (c.suspicious) { ask_('amount_suspicious', c.row, [], msg, deps, opts, parsed.items.length > 1); return; }
       const s = settle_(c.row, deps);
-      if (s.kind === 'merge') deps.tg.send(msg.chat_id, MSG().mergedCard(s.row, opts));
+      if (s.kind === 'merge') deps.tg.send(msg.chat_id, LG().mergedCard(s, c.row, deps, opts));
       else if (s.kind === 'ambiguous') ask_('possible_duplicate', c.row, s.matches, msg, deps, opts);
       else toWrite.push(c.row);
     });
@@ -1950,10 +2073,10 @@ const TextEntry = (() => {
     return Object.assign({}, deps, { tg });
   }
 
-  function ask_(kind, row, matches, msg, deps, opts) {
+  function ask_(kind, row, matches, msg, deps, opts, named) {
     const payload = { candidate: row, match_ids: matches.map((m) => m.id) };
     LG().ask(kind, payload, msg.chat_id, deps, (pid) => (kind === 'amount_suspicious'
-      ? MSG().amountSuspicious(pid, row.amount) : MSG().possibleDuplicate(pid, row, matches, opts)));
+      ? MSG().amountSuspicious(pid, row.amount, named ? row.note : '') : MSG().possibleDuplicate(pid, row, matches, opts)));
   }
 
   /**
@@ -1961,6 +2084,7 @@ const TextEntry = (() => {
    * @return {boolean} true when handled
    */
   function answer(pending, option, cb, deps) {
+    if (pending.kind === 'merge_check') return splitMerge_(pending, cb, deps);
     if (pending.kind !== 'amount_suspicious' && pending.kind !== 'possible_duplicate') return false;
     if (pending.status !== 'open') { deps.tg.answerCallback(cb.callback_id, MSG().alreadyProcessed()); return true; }
     const ctx = deps.store.context();
@@ -1973,7 +2097,7 @@ const TextEntry = (() => {
       else {
         if (option === 0) row = Object.assign({}, row, { amount: row.amount * 1000 });
         const s = settle_(row, deps);
-        if (s.kind === 'merge') card = MSG().mergedCard(s.row, opts);
+        if (s.kind === 'merge') card = LG().mergedCard(s, row, deps, opts);
         else if (s.kind === 'ambiguous') {
           deps.store.resolvePending(pending.id, String(option));
           deps.tg.answerCallback(cb.callback_id, '');
@@ -1990,12 +2114,26 @@ const TextEntry = (() => {
         const patch = DD().mergePatch(target, row, row.source, D().iso(deps.now()));
         if (Object.keys(patch).length) deps.store.updateTransaction(targetId, patch);
         card = MSG().mergedCard(Object.assign({}, target, patch), opts);
+      } else if (option === MSG().DUP_CANCEL) {
+        card = MSG().cancelled();
       } else {
         card = MSG().confirmCard(deps.store.appendTransactions([row]), opts);
       }
     }
     deps.store.resolvePending(pending.id, String(option));
     deps.tg.edit(cb.chat_id, cb.message_id, card);
+    deps.tg.answerCallback(cb.callback_id, '');
+    return true;
+  }
+
+  /** [Bukan, catat baru]: put back what the merge filled in on the old row and write the entry as its own row. */
+  function splitMerge_(pending, cb, deps) {
+    if (pending.answer !== 'merged') { deps.tg.answerCallback(cb.callback_id, MSG().alreadyProcessed()); return true; }
+    const p = parseJson_(pending.payload_json, {});
+    deps.store.resolvePending(pending.id, 'new');
+    if (Object.keys(p.prev || {}).length) deps.store.updateTransaction(p.target_id, p.prev);
+    const opts = cardOpts_(deps.store.context(), D().ymd(deps.now()));
+    deps.tg.edit(cb.chat_id, cb.message_id, MSG().confirmCard(deps.store.appendTransactions([p.candidate]), opts));
     deps.tg.answerCallback(cb.callback_id, '');
     return true;
   }
@@ -2294,12 +2432,13 @@ const OpenAI = (() => {
             type: 'array',
             items: {
               type: 'object', additionalProperties: false,
-              required: ['amount', 'type', 'account', 'to_account', 'category_id', 'merchant', 'note', 'day', 'month', 'year', 'time'],
+              required: ['amount', 'type', 'account', 'to_account', 'category_id', 'merchant', 'note', 'date_text', 'day', 'month', 'year', 'time'],
               properties: {
                 amount: { type: 'integer', description: 'Nominal rupiah, integer. "18rb" = 18000, "dua puluh ribu" = 20000.' },
                 type: { type: 'string', enum: ['expense', 'income', 'transfer'] },
                 account: acc, to_account: acc,
                 category_id: nullable('string'), merchant: { type: 'string' }, note: { type: 'string', description: 'Deskripsi singkat item, kata-kata Pal.' },
+                date_text: Object.assign(nullable('string'), { description: 'Kata waktu relatif persis seperti ditulis: "kemarin", "2 hari lalu", "senin lalu", "semalam". null kalau tidak ada.' }),
                 day: nullable('integer'), month: nullable('integer'),
                 year: Object.assign(nullable('integer'), { description: 'Hanya kalau tahun ditulis eksplisit. Jangan menebak.' }),
                 time: Object.assign(nullable('string'), { description: 'HH:mm kalau disebut' }),
@@ -2318,7 +2457,7 @@ const OpenAI = (() => {
       'Kamu parser transaksi keuangan pribadi (Rupiah). Keluarkan daftar item sesuai schema.',
       `Sekarang: ${ctx.now} (WIB). Hari ini ${ctx.today}.`,
       `Akun valid: ${ctx.accounts.join(', ')}. Kalau akun tidak disebut, isi null (default ${ctx.defaultAccount}). "cash"/"tunai" = Cash.`,
-      'Tanggal: isi day/month hanya kalau disebut tanggal tertentu; "kemarin", "tadi" dll biarkan day/month null. year hanya kalau tahun tertulis.',
+      'Tanggal: isi day/month hanya kalau disebut tanggal tertentu; waktu relatif ("kemarin", "tadi", "senin lalu") salin ke date_text per item dan biarkan day/month null. year hanya kalau tahun tertulis.',
       'amount selalu integer rupiah > 0. Jangan mengarang item tanpa nominal. Transfer antar akun sendiri: type transfer + to_account. Tarik tunai = transfer ke Cash.',
       'Satu pesan bisa banyak item. Jangan gabungkan item.',
       'Kategori (id (type): name; alias):', cats,
@@ -2409,9 +2548,19 @@ const OpenAI = (() => {
     };
   }
 
+  /** Telegram may serve files as application/octet-stream, which OpenAI rejects: tell the type from the bytes. */
+  function imageType_(type, bytes) {
+    if (/^image\//.test(type || '')) return type;
+    const b = bytes.slice(0, 4).map((x) => x & 255);
+    if (b[0] === 0x89 && b[1] === 0x50) return 'image/png';
+    if (b[0] === 0x52 && b[1] === 0x49) return 'image/webp';
+    return 'image/jpeg';
+  }
+
   /** Receipt / bank screenshot / mutasi photo. blob = downloaded Telegram file (never its URL). */
   function parseImage(blob, caption, ctx) {
-    const dataUrl = 'data:' + (blob.getContentType() || 'image/jpeg') + ';base64,' + Utilities.base64Encode(blob.getBytes());
+    const bytes = blob.getBytes();
+    const dataUrl = 'data:' + imageType_(blob.getContentType(), bytes) + ';base64,' + Utilities.base64Encode(bytes);
     const prompt = [
       'Kamu membaca foto keuangan pribadi (Indonesia, Rupiah). Isi schema.',
       `Hari ini ${ctx.today} (WIB). Jangan menebak tahun: isi year hanya kalau tercetak.`,
@@ -2475,11 +2624,9 @@ const Sheets = (() => {
   }
   /** All rows as objects; each has _row (1-based sheet row). */
   function readAll(name) {
-    const sh = sheet_(name);
-    const hs = headers(name);
-    const n = sh.getLastRow() - 1;
-    if (n <= 0) return [];
-    return sh.getRange(2, 1, n, hs.length).getValues().map((vals, i) => {
+    const all = sheet_(name).getDataRange().getValues(); // one call for headers + rows
+    const hs = all[0].map(String);
+    return all.slice(1).map((vals, i) => {
       const o = { _row: i + 2 };
       hs.forEach((h, j) => { if (h) o[h] = cell_(h, vals[j]); });
       return o;
@@ -2549,7 +2696,9 @@ const Store = (() => {
     setState(key, cur + 1);
   }
 
-  const tx_ = () => Sheets.readAll('Transactions');
+  // Transactions is read several times per update; one read per execution is enough until this bot writes.
+  let txRows_ = null;
+  const tx_ = () => (txRows_ = txRows_ || Sheets.readAll('Transactions'));
   function transactionsSince(ymd) { return tx_().filter((r) => String(r.txn_date) >= ymd); }
   function getTransaction(id) { return tx_().find((r) => r.id === id) || null; }
   function nextId_(rows, prefix, width) {
@@ -2562,13 +2711,15 @@ const Store = (() => {
   /** Assigns T-ids from the current max inside the lock, then appends. */
   function appendTransactions(rows) {
     return Lock.withLock(() => {
+      txRows_ = null; // ids must come from the Sheet as it is inside the lock
       const next = nextId_(tx_(), 'T', 4);
       const withIds = rows.map((r, i) => Object.assign({ id: next(i) }, r));
       Sheets.append('Transactions', withIds);
+      txRows_ = null;
       return withIds;
     });
   }
-  function updateTransaction(id, patch) { return Lock.withLock(() => Sheets.updateBy('Transactions', 'id', id, patch)); }
+  function updateTransaction(id, patch) { return Lock.withLock(() => { txRows_ = null; return Sheets.updateBy('Transactions', 'id', id, patch); }); }
 
   function addPending(p) {
     return Lock.withLock(() => {
@@ -2665,7 +2816,14 @@ const Telegram = (() => {
     const p = Object.assign({ chat_id: chatId, text: card.text, parse_mode: 'HTML', reply_markup: markup_(card) }, opts || {});
     return api('sendMessage', p).message_id;
   }
+  /** A double tap edits a card to what it already shows; Telegram answers 400 for that, which is fine here. */
   function edit(chatId, messageId, card) {
+    try { return edit_(chatId, messageId, card); } catch (e) {
+      if (/message is not modified/.test(e.message)) return null;
+      throw e;
+    }
+  }
+  function edit_(chatId, messageId, card) {
     return api('editMessageText', { chat_id: chatId, message_id: messageId, text: card.text, parse_mode: 'HTML', reply_markup: markup_(card) || { inline_keyboard: [] } });
   }
   function answerCallback(id, text) { try { api('answerCallbackQuery', { callback_query_id: id, text: text || '' }); } catch (e) { /* expired query */ } }
@@ -2785,16 +2943,28 @@ const Messages = (() => {
     if (rows.length === 1) {
       const id = rows[0].id;
       if (isVoid_(rows[0])) return [[{ text: 'Balikin', callback_data: `ur|${id}` }]];
-      return [[{ text: 'Ganti kategori', callback_data: `c|${id}` }, { text: 'Ganti akun', callback_data: `a|${id}` }, { text: 'Undo', callback_data: `u|${id}` }]];
+      const rest = [{ text: 'Ganti akun', callback_data: `a|${id}` }, { text: 'Undo', callback_data: `u|${id}` }];
+      if (rows[0].type === 'transfer') return [rest]; // transfers have no category
+      if (rows[0].flag === 'others_uncat') return [[{ text: 'Pilih kategori', callback_data: `c|${id}` }], rest];
+      return [[{ text: 'Ganti kategori', callback_data: `c|${id}` }].concat(rest)];
     }
-    if (rows.length > 3) return [];
+    if (rows.length > 3) return editButtons_(rows, 'c');
     return rows.map((r, i) => (isVoid_(r)
       ? [{ text: `Balikin #${i + 1}`, callback_data: `ur|${r.id}` }]
       : [
         { text: `Kategori #${i + 1}`, callback_data: `c|${r.id}` },
         { text: `Akun #${i + 1}`, callback_data: `a|${r.id}` },
         { text: `Undo #${i + 1}`, callback_data: `u|${r.id}` },
-      ]));
+      ].slice(r.type === 'transfer' ? 1 : 0)));
+  }
+  /** [Ubah #n] per row, 4 per line. from = card kind for Cards.restore ('' email, c confirm, l /last, s mutasi). */
+  function editButtons_(rows, from) {
+    const btns = rows.map((r, i) => (isVoid_(r)
+      ? { text: `Balikin #${i + 1}`, callback_data: `ur|${r.id}` }
+      : { text: `Ubah #${i + 1}`, callback_data: `m|${r.id}${from ? '|' + from : ''}` }));
+    const kb = [];
+    for (let i = 0; i < btns.length; i += 4) kb.push(btns.slice(i, i + 4));
+    return kb;
   }
 
   /** Line for a voided row: struck through + "Dibatalkan" (DESIGN_SPEC Undo). */
@@ -2806,7 +2976,10 @@ const Messages = (() => {
   /** ConfirmCard for newly written rows (also rebuilt after Kategori/Akun/Undo). note = extra last line. */
   function confirmCard(rows, opts, note) {
     const lines = rows.map((r) => cardLine_(r, opts));
-    let text = rows.length === 1 ? `Dicatat: ${lines[0]}` : `Dicatat ${rows.length} transaksi:\n${lines.join('\n')}`;
+    const n = rows.length > 3 ? (i) => `${i + 1}. ` : () => ''; // numbers match [Ubah #n]
+    let text = `Dicatat ${rows.length} transaksi:\n${lines.map((l, i) => n(i) + l).join('\n')}`;
+    if (rows.length === 1) text = isVoid_(rows[0]) ? `Dibatalkan: <s>${line(rows[0], opts)}</s>` : `Dicatat: ${lines[0]}`;
+    if (rows.length === 1 && !isVoid_(rows[0]) && rows[0].flag === 'others_uncat' && !note) text += '\nAku belum tahu ini kategori apa.';
     if (note) text += `\n${note}`;
     const kb = rowButtons_(rows);
     return kb.length ? { text, keyboard: kb } : { text };
@@ -2839,26 +3012,33 @@ const Messages = (() => {
   /** "Oke, Kopi Contoh → Food. Lain kali otomatis." */
   const ruleLearned = (merchant, categoryName) => `Oke, ${fmt_().esc(merchant)} → ${fmt_().esc(categoryName)}. Lain kali otomatis.`;
 
-  /** /last: n rows with Undo per row. */
-  function lastList(rows, opts) {
+  /** /last: n rows, [Ubah #n] opens Kategori / Akun / Undo for that row. */
+  function lastList(rows, opts, note) {
     if (!rows.length) return { text: 'Belum ada transaksi.' };
     return {
-      text: `${rows.length} transaksi terakhir:\n` + rows.map((r, i) => `${i + 1}. ${cardLine_(r, opts)}`).join('\n'),
-      keyboard: [rows.map((r, i) => ({ text: `Undo #${i + 1}`, callback_data: `u|${r.id}` }))].filter((x) => x.length),
+      text: `${rows.length} transaksi terakhir:\n` + rows.map((r, i) => `${i + 1}. ${cardLine_(r, opts)}`).join('\n') + (note ? `\n${note}` : ''),
+      keyboard: editButtons_(rows, 'l'),
     };
   }
   const nothingToUndo = () => ({ text: 'Nggak ada transaksi dari 24 jam terakhir yang bisa di-Undo.' });
 
-  /** ConfirmCard when the entry merged into an existing row (e.g. from email). */
-  function mergedCard(row, opts) {
+  /**
+   * ConfirmCard when the entry merged into an existing row (e.g. from email).
+   * pendingId (optional) adds [Bukan, catat baru] for a second purchase of the same amount.
+   */
+  function mergedCard(row, opts, pendingId, note) {
+    const first = row.type === 'transfer' ? [] : [{ text: 'Ganti kategori', callback_data: `c|${row.id}` }];
+    const keyboard = [first.concat([{ text: 'Ganti akun', callback_data: `a|${row.id}` }])];
+    if (pendingId) keyboard.push([{ text: 'Bukan, catat baru', callback_data: `p|${pendingId}|0` }]);
     const from = row.verified_by === 'email' || row.email_msg_id ? `dari email ${fmt_().esc(row.account)}` : 'di catatan';
-    return { text: `Sudah ada ${from}, jadi nggak aku catat dua kali.\n${line(row, Object.assign({}, opts, { showTime: true }))}` };
+    return { text: `Sudah ada ${from}, jadi nggak aku catat dua kali.\n${line(row, Object.assign({}, opts, { showTime: true }))}${note ? `\n${note}` : ''}`, keyboard };
   }
 
-  function amountSuspicious(pendingId, amount) {
+  /** desc: which item this is about, needed when the question stands away from Pal's message. */
+  function amountSuspicious(pendingId, amount, desc) {
     const F = fmt_();
     return {
-      text: `${F.rupiah(amount)} kecil banget. Maksudnya ${F.rupiah(amount * 1000)}?`,
+      text: `${F.rupiah(amount)}${desc ? ` untuk "${F.esc(desc)}"` : ''} kecil banget. Maksudnya ${F.rupiah(amount * 1000)}?`,
       keyboard: [[
         { text: F.rupiah(amount * 1000), callback_data: `p|${pendingId}|0` },
         { text: F.rupiah(amount), callback_data: `p|${pendingId}|1` },
@@ -2867,18 +3047,33 @@ const Messages = (() => {
     };
   }
 
-  /** possible_duplicate: matches = rows; last option = new transaction. */
+  /**
+   * possible_duplicate. matches = rows in the order of the Pending's match_ids; null = row no longer there.
+   * The option in a button is the position in match_ids; DUP_NEW = new transaction, DUP_CANCEL = drop it.
+   */
+  const DUP_NEW = 99;
+  const DUP_CANCEL = 98;
   function possibleDuplicate(pendingId, cand, matches, opts) {
     const F = fmt_();
     const when = cand.txn_date === opts.today ? 'hari ini' : `tanggal ${F.dateShort(cand.txn_date, opts.today)}`;
-    const buttons = matches.slice(0, 3).map((m, i) => ({
-      text: `${m.txn_time || F.dateShort(m.txn_date, opts.today)} ${F.cap(m.note || m.merchant || '')}`.slice(0, 20),
+    const what = F.cap(cand.note || cand.merchant || '').slice(0, 40);
+    const live = matches.filter(Boolean).length;
+    const newBtn = { text: 'Transaksi baru', callback_data: `p|${pendingId}|${DUP_NEW}` };
+    if (!live) {
+      return {
+        text: `${what ? F.esc(what) + ' ' : ''}${F.rupiah(cand.amount)} di ${F.esc(cand.account)} ${when} belum dicatat. Catat sekarang?`,
+        keyboard: [[newBtn, { text: 'Batal', callback_data: `p|${pendingId}|${DUP_CANCEL}` }]],
+      };
+    }
+    // One button per line, so the time and name stay readable on a phone.
+    const keyboard = matches.map((m, i) => m && [{
+      text: `${m.txn_time || F.dateShort(m.txn_date, opts.today)} ${F.cap(m.note || m.merchant || '')}`.trim().slice(0, 40),
       callback_data: `p|${pendingId}|${i}`,
-    }));
-    buttons.push({ text: 'Transaksi baru', callback_data: `p|${pendingId}|${buttons.length}` });
+    }]).filter(Boolean).slice(0, 5);
+    keyboard.push([newBtn]);
     return {
-      text: `Ada ${matches.length} transaksi ${F.rupiah(cand.amount)} di ${F.esc(cand.account)} ${when}. Yang ini sama dengan yang mana?`,
-      keyboard: [buttons],
+      text: `Ada ${live} transaksi ${F.rupiah(cand.amount)} di ${F.esc(cand.account)} ${when}. Yang ini${what ? ` ("${F.esc(what)}")` : ''} sama dengan yang mana?`,
+      keyboard,
     };
   }
 
@@ -2892,12 +3087,7 @@ const Messages = (() => {
     });
     let text = `${rows.length} transaksi baru dari email:\n${lines.join('\n')}`;
     if (note) text += `\n${note}`;
-    const btns = rows.map((r, i) => (isVoid_(r)
-      ? { text: `Balikin #${i + 1}`, callback_data: `ur|${r.id}` }
-      : { text: `Ubah #${i + 1}`, callback_data: `m|${r.id}` }));
-    const kb = [];
-    for (let i = 0; i < btns.length; i += 4) kb.push(btns.slice(i, i + 4));
-    return { text, keyboard: kb };
+    return { text, keyboard: editButtons_(rows, '') };
   }
   /** Row menu from [Ubah #n]: Kategori / Akun / Undo / Kembali. */
   function rowMenu(row, opts) {
@@ -2969,8 +3159,13 @@ const Messages = (() => {
     if (info.ask) counts.push(`${info.ask} perlu kamu cek`);
     if (info.skipped) counts.push(`${info.skipped} dilewati (masih pending)`);
     if (info.unreadable) counts.push(`${info.unreadable} nggak kebaca`);
-    const lines = rows.map((r) => line(Object.assign({}, r, { source: 'text' }), opts));
-    return { text: [`Mutasi ${F.esc(info.account)}${range}: ${info.total} baris.`, counts.join(', ') + '.'].concat(lines).join('\n') };
+    const head = `Mutasi ${F.esc(info.account)}${range}: ${info.total} baris.\n${counts.join(', ')}.`;
+    return rows.length ? withHeading(head, mutasiRows(rows, opts)) : { text: head };
+  }
+  /** The new rows of a mutasi with [Ubah #n]; also rebuilt under its summary after an edit. */
+  function mutasiRows(rows, opts, note) {
+    const lines = rows.map((r) => cardLine_(Object.assign({}, r, { source: 'text' }), opts));
+    return { text: lines.join('\n') + (note ? `\n${note}` : ''), keyboard: editButtons_(rows, 's') };
   }
   /** income_type (SplitRefund). */
   const INCOME_TYPES = ['Ganti patungan', 'Freelance', 'Jual barang', 'Lainnya'];
@@ -2987,9 +3182,9 @@ const Messages = (() => {
     const F = fmt_();
     return { text: `Oke, dicatat sebagai ${INCOME_TYPES[option].toLowerCase()}: + ${F.rupiah(row.amount)} · ${F.esc(row.account)} · ${F.esc(opts.categoryName(row.category_id))}` };
   }
-  function unreadableRow(pendingId, raw) {
+  function unreadableRow(pendingId, raw, account) {
     return {
-      text: `1 baris mutasi nggak kebaca: '${fmt_().esc(String(raw || '').slice(0, 60))}'. Ketik nominal dan keterangannya, atau lewati.`,
+      text: `1 baris mutasi nggak kebaca: '${fmt_().esc(String(raw || '').slice(0, 60))}'. Ketik nominal dan keterangannya${account ? ` (misal: makan 25rb ${fmt_().esc(String(account).toLowerCase())})` : ''}, atau lewati.`,
       keyboard: [[{ text: 'Lewati', callback_data: `p|${pendingId}|0` }]],
     };
   }
@@ -2997,7 +3192,8 @@ const Messages = (() => {
 
   const help = () => ({
     text: 'Ketik aja seperti chat:\n• kopi 18rb\n• parkir 5rb, makan siang 30rb bni\n• kemarin bensin 50rb cash\n' +
-      'Kirim foto struk atau screenshot mutasi, atau voice note.\nTransaksi myBCA masuk sendiri dari email.',
+      'Kirim foto struk atau screenshot mutasi, atau voice note.\nTransaksi myBCA masuk sendiri dari email.\n' +
+      'Salah catat? Tap tombol di kartunya, atau /last untuk yang sebelumnya. Perintah lain ada di tombol Menu.',
   });
   /** /start = /help + setup status line. checks = [{label, ok, fix}] */
   function start(checks) {
@@ -3007,6 +3203,11 @@ const Messages = (() => {
   }
 
   const noAmount = () => ({ text: 'Aku nggak nemu nominal di situ. Contoh: kopi 18rb atau makan 25rb cash.' });
+  const amountOnly = (amount) => ({ text: `${fmt_().rupiah(amount)} buat apa? Kirim dengan keterangannya, misal: kopi ${fmt_().rupiah(amount).slice(2)}.` });
+  const unsupported = () => ({ text: 'Aku cuma bisa baca teks, voice note, dan foto. Kirim salah satunya ya.' });
+  /** Anything unexpected that is not the AI: the row may already be written, so check before resending. */
+  const failed = () => ({ text: 'Ada yang gagal di sisiku. Cek /last dulu: kalau belum tercatat, kirim ulang.' });
+  const tapFailed = () => 'Gagal, coba tap lagi.';
   const llmFailed = () => ({ text: 'Gagal baca pesan ini (AI lagi error). Pesanmu aman di log, kirim ulang aja beberapa menit lagi.' });
   const quotaReached = () => ({ text: 'Kuota AI bulan ini habis, jadi aku cuma bisa baca format sederhana. Contoh: kopi 18rb atau makan 25rb cash.' });
   const editIgnored = () => ({ text: 'Edit pesan nggak aku proses. Pakai Undo lalu kirim ulang.' });
@@ -3048,7 +3249,7 @@ const Messages = (() => {
     const lines = [`Rekap minggu ini (${weekRange_(r.week.start, r.week.end)})`];
     lines.push(`Keluar ${F.rupiah(r.stats.total)} (minggu lalu ${F.rupiah(r.prevTotal)})`);
     if (r.stats.top.length) lines.push(r.stats.top.map((t) => `${F.esc(opts.categoryName(t.category_id))} ${F.rupiah(t.amount)}`).join(' · '));
-    if (r.stats.count) lines.push(`${r.stats.verified} dari ${r.stats.count} transaksi sudah tercatat ✓`);
+    if (r.stats.count) lines.push(`${r.stats.verified} dari ${r.stats.count} transaksi sudah cocok dengan bank ✓`);
     if (r.review) lines.push(`${r.review} hal perlu dicek, buka /review.`);
     if (r.mutasi.length) {
       lines.push('', 'Biar saldonya akurat, kirim screenshot mutasi:');
@@ -3084,7 +3285,7 @@ const Messages = (() => {
     const why = { openai_429: 'OpenAI gagal', openai_5xx: 'OpenAI gagal', telegram_429: 'Kirim ke Telegram gagal', telegram_5xx: 'Kirim ke Telegram gagal', parse_email: 'Email bank nggak kebaca', lock_timeout: 'Sheet sibuk' };
     const what = why[k] || (/^openai/.test(k) ? 'OpenAI gagal' : `Error ${fmt_().esc(k)}`);
     const note = k === 'openai_429' ? ' (rate limit)' : '';
-    const tail = /^openai/.test(k) ? ' Pesan yang gagal ada di /review, bisa kamu kirim ulang.' : ' Detailnya ada di tab ErrorLog.';
+    const tail = /^openai/.test(k) ? ' Pesan yang gagal belum tercatat, jadi perlu kamu kirim ulang.' : ' Detailnya ada di tab ErrorLog.';
     return { text: `${what} ${a.n} kali hari ini${note}.${tail}` };
   }
 
@@ -3110,10 +3311,11 @@ const Messages = (() => {
     if (s.rest.count) lines.push(`• Lainnya (${s.rest.count} kategori) ${F.rupiah(s.rest.amount)}`);
     return { text: lines.join('\n') };
   }
-  const summaryBadMonth = () => ({ text: 'Format bulannya YYYY-MM, misal /summary 2026-11.' });
+  const summaryBadMonth = () => ({ text: 'Bulannya nggak kebaca. Contoh: /summary nov atau /summary 2026-11.' });
 
   /** CashCheck */
   const cashUsage = () => ({ text: 'Tulis uang di dompet sekarang, contoh /cash 150rb.' });
+  const cashSmall = (amount) => ({ text: `${fmt_().rupiah(amount)} kecil banget. Kalau maksudnya ${fmt_().rupiah(amount * 1000)}, kirim ${amount}rb. Kalau memang segitu, kirim ${fmt_().rupiah(amount)}.` });
   const cashMatch = () => ({ text: 'Pas! Saldo cash sudah sesuai.' });
   const cashNoAccount = () => ({ text: 'Akun Cash nggak ada di tab Accounts, jadi belum bisa aku cek.' });
   const cashHeading = (recorded, counted) => `Cash tercatat ${signed_(recorded)}, di dompet ${fmt_().rupiah(counted)}.`;
@@ -3149,6 +3351,7 @@ const Messages = (() => {
   const withHeading = (heading, card) => (heading ? Object.assign({}, card, { text: `${heading}\n${card.text}` }) : card);
 
   return {
+    DUP_NEW, DUP_CANCEL, mutasiRows, amountOnly, unsupported, failed, tapFailed, cashSmall,
     line, confirmCard, mergedCard, amountSuspicious, possibleDuplicate, help, start, noAmount, llmFailed, quotaReached,
     editIgnored, sheetBusy, tooManyItems, dateUnclear, unknownCommand, buttonExpired, alreadyProcessed, notYet, cancelled, setupChecks,
     categoryGroups, categoryList, accountList, ruleLearned, lastList, nothingToUndo,
@@ -3185,8 +3388,13 @@ const Router = (() => {
 
   function kindOf_(m) {
     if (m.voice) return 'voice';
-    if (m.photo) return 'photo';
-    return 'text';
+    if (photoOf_(m)) return 'photo';
+    return m.text ? 'text' : 'other'; // sticker, video, location, ...
+  }
+  /** Largest photo size, or an image sent as a file (uncompressed screenshot). */
+  function photoOf_(m) {
+    if (m && m.photo && m.photo.length) return m.photo[m.photo.length - 1];
+    return m && m.document && /^image\//.test(m.document.mime_type || '') ? m.document : null;
   }
 
   function route(update, deps) {
@@ -3200,30 +3408,33 @@ const Router = (() => {
     if (deps.store.inboxSeen(update.update_id)) return 'duplicate';
 
     const kind = cq ? 'callback' : update.edited_message ? 'edited' : kindOf_(m);
-    deps.store.inboxStart({
-      update_id: update.update_id, chat_id: chatId, kind,
-      msg_date: m ? D().iso(D().fromUnix(m.date)) : '', text: cq ? cq.data : String((m && (m.text || m.caption)) || '').slice(0, 500),
-      file_id: m && m.voice ? m.voice.file_id : m && m.photo ? m.photo[m.photo.length - 1].file_id : '',
-    });
-
     let status = 'done'; let error = '';
     try {
+      deps.store.inboxStart({
+        update_id: update.update_id, chat_id: chatId, kind,
+        msg_date: m ? D().iso(D().fromUnix(m.date)) : '', text: cq ? cq.data : String((m && (m.text || m.caption)) || '').slice(0, 500),
+        file_id: m && m.voice ? m.voice.file_id : photoOf_(m) ? photoOf_(m).file_id : '',
+      });
       if (kind === 'callback') status = callback_(cq, deps);
       else if (kind === 'edited') { deps.tg.send(chatId, MSG().editIgnored()); status = 'ignored'; }
+      else if (kind === 'other') { deps.tg.send(chatId, MSG().unsupported()); status = 'ignored'; }
       else {
         const msg = { update_id: update.update_id, chat_id: chatId, message_id: m.message_id, date: m.date, text: m.text || '', caption: m.caption || '' };
         let r;
         if (kind === 'voice') r = VE().handle(Object.assign(msg, { voice: m.voice }), deps);
-        else if (kind === 'photo') r = PE().handle(Object.assign(msg, { photo: m.photo[m.photo.length - 1] }), deps);
+        else if (kind === 'photo') r = PE().handle(Object.assign(msg, { photo: photoOf_(m) }), deps);
         else r = /^\//.test(msg.text.trim()) ? CMD().handle(msg, deps) : TE().handle(msg, deps);
         status = r.status; error = r.error || '';
       }
     } catch (e) {
       status = 'error'; error = e.message;
       deps.store.logError('Router', e.kind || 'exception', e.message, update.update_id, {});
-      try { deps.tg.send(chatId, e.kind === 'lock_timeout' ? MSG().sheetBusy() : MSG().llmFailed()); } catch (e2) { /* nothing else to do */ }
+      try {
+        if (cq) deps.tg.answerCallback(cq.id, MSG().tapFailed());
+        else deps.tg.send(chatId, e.kind === 'lock_timeout' ? MSG().sheetBusy() : /^openai/.test(e.kind || '') ? MSG().llmFailed() : MSG().failed());
+      } catch (e2) { /* nothing else to do */ }
     }
-    deps.store.inboxFinish(update.update_id, status, error);
+    try { deps.store.inboxFinish(update.update_id, status, error); } catch (e) { deps.store.logError('Router', e.kind || 'exception', 'inboxFinish: ' + e.message, update.update_id, {}); }
     return status;
   }
 
@@ -3233,7 +3444,7 @@ const Router = (() => {
   function callback_(cq, deps) {
     const parts = String(cq.data || '').split('|');
     const cb = {
-      chat_id: cq.message.chat.id, message_id: cq.message.message_id, callback_id: cq.id,
+      chat_id: cq.message.chat.id, message_id: cq.message.message_id, callback_id: cq.id, text: cq.message.text || '',
       keyboard: cq.message.reply_markup && cq.message.reply_markup.inline_keyboard,
     };
     const op = parts[0];

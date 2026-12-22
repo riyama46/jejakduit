@@ -31,9 +31,11 @@ describe('Messages.confirmCard (DESIGN_SPEC transcripts)', () => {
     expect(c.text).toBe('Dicatat: − Rp25.000 Makan padang · Cash · Food · kemarin');
     expect(c.keyboard[0].map((b) => b.text)).toEqual(['Ganti kategori', 'Ganti akun', 'Undo']);
   });
-  it('more than 3 items -> no per-row buttons', () => {
+  it('more than 3 items -> numbered lines with [Ubah #n]', () => {
     const rows = [1, 2, 3, 4].map((i) => r({ id: 'T' + i, amount: 1000 * i, note: 'x' }));
-    expect(Messages.confirmCard(rows, opts).keyboard).toBeUndefined();
+    const c = Messages.confirmCard(rows, opts);
+    expect(c.text).toContain('\n4. − Rp4.000 X');
+    expect(c.keyboard.flat().map((b) => b.callback_data)).toEqual(['m|T1|c', 'm|T2|c', 'm|T3|c', 'm|T4|c']);
   });
   it('merged with email', () => {
     const c = Messages.mergedCard(r({ amount: 32000, account: 'BCA', merchant: "McDonald's", note: '', txn_time: '12:15', verified: true, verified_by: 'email', source: 'email' }), opts);

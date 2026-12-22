@@ -27,7 +27,14 @@ const Telegram = (() => {
     const p = Object.assign({ chat_id: chatId, text: card.text, parse_mode: 'HTML', reply_markup: markup_(card) }, opts || {});
     return api('sendMessage', p).message_id;
   }
+  /** A double tap edits a card to what it already shows; Telegram answers 400 for that, which is fine here. */
   function edit(chatId, messageId, card) {
+    try { return edit_(chatId, messageId, card); } catch (e) {
+      if (/message is not modified/.test(e.message)) return null;
+      throw e;
+    }
+  }
+  function edit_(chatId, messageId, card) {
     return api('editMessageText', { chat_id: chatId, message_id: messageId, text: card.text, parse_mode: 'HTML', reply_markup: markup_(card) || { inline_keyboard: [] } });
   }
   function answerCallback(id, text) { try { api('answerCallbackQuery', { callback_query_id: id, text: text || '' }); } catch (e) { /* expired query */ } }

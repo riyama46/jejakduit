@@ -51,6 +51,11 @@ const CashCheck = (() => {
    * Resolves every open cash_check Pending with answer = counted.
    */
   function check(counted, chatId, deps, src) {
+    // "150" almost always means 150rb. "Rp150" is taken literally.
+    if (counted > 0 && counted < 1000 && !/rp/i.test((src && src.text) || '')) {
+      deps.tg.send(chatId, MSG().cashSmall(counted));
+      return { status: 'done' };
+    }
     deps.store.openPending().filter((p) => p.kind === 'cash_check').forEach((p) => deps.store.resolvePending(p.id, String(counted)));
     const recorded = recordedCash_(deps);
     if (recorded === null) { deps.tg.send(chatId, MSG().cashNoAccount()); return { status: 'done' }; }
@@ -67,6 +72,12 @@ const CashCheck = (() => {
   /** /cash <angka> */
   function command(msg, deps) {
     const arg = String(msg.text).trim().split(/\s+/).slice(1).join(' ');
+    if (!arg) { // tapped from the menu: ask, the next bare number answers it
+      const open = deps.store.openPending().find((p) => p.kind === 'cash_check');
+      const pid = open ? open.id : deps.store.addPending({ kind: 'cash_check', payload_json: JSON.stringify({ source: 'command' }), created_at: D().iso(deps.now()) });
+      deps.store.setPendingMessage(pid, deps.tg.send(msg.chat_id, MSG().reviewCashAsk()));
+      return { status: 'done' };
+    }
     const counted = parseCount(arg);
     if (counted === null) { deps.tg.send(msg.chat_id, MSG().cashUsage()); return { status: 'done' }; }
     return check(counted, msg.chat_id, deps, msg);

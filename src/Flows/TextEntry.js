@@ -67,12 +67,12 @@ const TextEntry = (() => {
     const msgDate = D().fromUnix(msg.date);
     const fp = FP().parse(msg.text);
     if (fp) {
-      const rel = D().relative(msg.text, msgDate);
       return {
         truncated: fp.truncated,
-        items: fp.items.map((i) => ({ desc: i.desc, amount: i.amount, account: i.account, type: 'expense', relativeDate: rel, confidence: 1 })),
+        items: fp.items.map((i) => ({ desc: i.desc, amount: i.amount, account: i.account, type: 'expense', relativeDate: i.dateText ? D().relative(i.dateText, msgDate) : null, confidence: 1 })),
       };
     }
+    if (!FP().mentionsNumber(msg.text)) return { items: [] }; // "halo", "ok": answer right away, no AI
     const monthKey = 'llm_calls_' + D().ymd(deps.now()).slice(0, 7);
     if (Number(ctx.state[monthKey] || 0) >= Number(ctx.state.llm_monthly_cap || 1500)) return { quota: true };
     deps.tg.typing(msg.chat_id);
@@ -84,8 +84,15 @@ const TextEntry = (() => {
     const items = (res.items || []).filter((i) => Number.isInteger(i.amount) && i.amount > 0).map((i) => ({
       desc: i.note || i.merchant || '', merchant: i.merchant || '', amount: i.amount, type: i.type, account: i.account,
       to_account: i.to_account, category_id: i.category_id, day: i.day, month: i.month, year: i.year, time: i.time || '',
-      confidence: 0.9,
+      dateText: i.date_text || '', confidence: 0.9,
     }));
+    // Relative dates are computed here, not by the AI. No date on any item -> look in the whole message.
+    const dated = items.some((i) => i.dateText || (i.day && i.month));
+    items.forEach((i) => {
+      if (i.day && i.month) return;
+      if (i.dateText) i.relativeDate = D().relative(i.dateText, msgDate) || { ask: true };
+      else if (!dated) i.relativeDate = D().relative(msg.text, msgDate);
+    });
     const max = FP().MAX_ITEMS;
     return { items: items.slice(0, max), truncated: items.length > max };
   }
@@ -101,6 +108,8 @@ const TextEntry = (() => {
       if (cash) return cash;
     }
     const deps = withHeading_(msg, deps0);
+    const only = CC().parseCount(msg.text);
+    if (only) { deps.tg.send(msg.chat_id, MSG().amountOnly(only)); return { status: 'done' }; }
     const ctx = deps.store.context();
     const today = D().ymd(D().fromUnix(msg.date));
     const opts = cardOpts_(ctx, today);
@@ -119,9 +128,9 @@ const TextEntry = (() => {
     parsed.items.forEach((item) => {
       const c = buildCandidate_(item, msg, ctx, deps.now());
       if (c.question === 'date_unclear') { deps.tg.send(msg.chat_id, MSG().dateUnclear(c.desc)); return; }
-      if (c.suspicious) { ask_('amount_suspicious', c.row, [], msg, deps, opts); return; }
+      if (c.suspicious) { ask_('amount_suspicious', c.row, [], msg, deps, opts, parsed.items.length > 1); return; }
       const s = settle_(c.row, deps);
-      if (s.kind === 'merge') deps.tg.send(msg.chat_id, MSG().mergedCard(s.row, opts));
+      if (s.kind === 'merge') deps.tg.send(msg.chat_id, LG().mergedCard(s, c.row, deps, opts));
       else if (s.kind === 'ambiguous') ask_('possible_duplicate', c.row, s.matches, msg, deps, opts);
       else toWrite.push(c.row);
     });
@@ -147,10 +156,10 @@ const TextEntry = (() => {
     return Object.assign({}, deps, { tg });
   }
 
-  function ask_(kind, row, matches, msg, deps, opts) {
+  function ask_(kind, row, matches, msg, deps, opts, named) {
     const payload = { candidate: row, match_ids: matches.map((m) => m.id) };
     LG().ask(kind, payload, msg.chat_id, deps, (pid) => (kind === 'amount_suspicious'
-      ? MSG().amountSuspicious(pid, row.amount) : MSG().possibleDuplicate(pid, row, matches, opts)));
+      ? MSG().amountSuspicious(pid, row.amount, named ? row.note : '') : MSG().possibleDuplicate(pid, row, matches, opts)));
   }
 
   /**
@@ -158,6 +167,7 @@ const TextEntry = (() => {
    * @return {boolean} true when handled
    */
   function answer(pending, option, cb, deps) {
+    if (pending.kind === 'merge_check') return splitMerge_(pending, cb, deps);
     if (pending.kind !== 'amount_suspicious' && pending.kind !== 'possible_duplicate') return false;
     if (pending.status !== 'open') { deps.tg.answerCallback(cb.callback_id, MSG().alreadyProcessed()); return true; }
     const ctx = deps.store.context();
@@ -170,7 +180,7 @@ const TextEntry = (() => {
       else {
         if (option === 0) row = Object.assign({}, row, { amount: row.amount * 1000 });
         const s = settle_(row, deps);
-        if (s.kind === 'merge') card = MSG().mergedCard(s.row, opts);
+        if (s.kind === 'merge') card = LG().mergedCard(s, row, deps, opts);
         else if (s.kind === 'ambiguous') {
           deps.store.resolvePending(pending.id, String(option));
           deps.tg.answerCallback(cb.callback_id, '');
@@ -187,12 +197,26 @@ const TextEntry = (() => {
         const patch = DD().mergePatch(target, row, row.source, D().iso(deps.now()));
         if (Object.keys(patch).length) deps.store.updateTransaction(targetId, patch);
         card = MSG().mergedCard(Object.assign({}, target, patch), opts);
+      } else if (option === MSG().DUP_CANCEL) {
+        card = MSG().cancelled();
       } else {
         card = MSG().confirmCard(deps.store.appendTransactions([row]), opts);
       }
     }
     deps.store.resolvePending(pending.id, String(option));
     deps.tg.edit(cb.chat_id, cb.message_id, card);
+    deps.tg.answerCallback(cb.callback_id, '');
+    return true;
+  }
+
+  /** [Bukan, catat baru]: put back what the merge filled in on the old row and write the entry as its own row. */
+  function splitMerge_(pending, cb, deps) {
+    if (pending.answer !== 'merged') { deps.tg.answerCallback(cb.callback_id, MSG().alreadyProcessed()); return true; }
+    const p = parseJson_(pending.payload_json, {});
+    deps.store.resolvePending(pending.id, 'new');
+    if (Object.keys(p.prev || {}).length) deps.store.updateTransaction(p.target_id, p.prev);
+    const opts = cardOpts_(deps.store.context(), D().ymd(deps.now()));
+    deps.tg.edit(cb.chat_id, cb.message_id, MSG().confirmCard(deps.store.appendTransactions([p.candidate]), opts));
     deps.tg.answerCallback(cb.callback_id, '');
     return true;
   }

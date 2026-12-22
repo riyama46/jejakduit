@@ -18,6 +18,12 @@ const FastPath = (() => {
   const ACCOUNT_SUFFIX = /\s+(?:(?:pakai|pake|pkai|via|lewat|dari)\s+)?(koperasi ssr|koperasi|cash|tunai|bca|bni|jago)$/i;
   const AMOUNT_SUFFIX = /\s+((?:rp\.?|idr)?\s*\d[\d.,]*\s*(?:rb|ribu|k|jt|juta)?)$/i;
 
+  const PREFIX_AMOUNT = /^((?:rp\.?|idr)?\s*\d[\d.,]*\s*(?:rb|ribu|k|jt|juta)?)\s+(.+)$/i;
+  const NUMBER_WORD = /\d|ribu|rebu|juta|ratus|puluh|belas|perak|goceng|seceng|ceceng|noceng|cepe|gope|ceban|noban|goban|gocap|jigo|pego|\b(satu|dua|tiga|empat|lima|enam|tujuh|delapan|sembilan|sebelas)\b/i;
+
+  /** False when the text has no number in digits or words: no amount to find, so no AI call needed. */
+  function mentionsNumber(text) { return NUMBER_WORD.test(String(text || '')); }
+
   /** Account name mentioned anywhere in the text, or null. */
   function detectAccount(text) {
     const hit = ACCOUNTS.find(([re]) => re.test(String(text || '')));
@@ -29,10 +35,15 @@ const FastPath = (() => {
     let account = null;
     const am = s.match(ACCOUNT_SUFFIX);
     if (am) { account = detectAccount(am[1]); s = s.slice(0, am.index); }
-    const m = s.match(AMOUNT_SUFFIX);
-    if (!m) return null;
+    let m = s.match(AMOUNT_SUFFIX);
+    let desc = m && s.slice(0, m.index).trim();
+    if (!m) { // "18rb kopi": only when the number is clearly money ("2 kopi" is a count)
+      m = s.match(PREFIX_AMOUNT);
+      const p = m && amount_().parse(m[1]);
+      if (!p || p.suspicious || /\d/.test(m[2])) return null;
+      desc = m[2].trim();
+    }
     const parsed = amount_().parse(m[1]);
-    const desc = s.slice(0, m.index).trim();
     if (!parsed || !/[a-z]/i.test(desc) || desc.split(' ').length > 5) return null;
     if (NOT_EXPENSE.test(desc)) return null;
     if (detectAccount(desc)) return null; // account in the middle: not simple
@@ -40,26 +51,38 @@ const FastPath = (() => {
   }
 
   /**
+   * Dates are read per item: a date phrase counts for its own item and the ones after it; a phrase at
+   * the very end of the message counts for all items. dateText = the phrase ('' = none).
    * @param {string} text
-   * @return {{items:{desc:string, amount:number, suspicious:boolean, account:string|null}[], truncated:boolean}|null}
+   * @return {{items:{desc:string, amount:number, suspicious:boolean, account:string|null, dateText:string}[], truncated:boolean}|null}
    */
   function parse(text) {
-    let t = String(text || '').trim();
+    const t = String(text || '').trim();
     if (!t || t.length > 1000) return null;
-    const rel = date_().relative(t, new Date());
-    if (rel && rel.matched) t = t.replace(new RegExp(rel.matched.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'), ' ');
     const segs = t.split(/,(?!\d)|;|\n|\s+(?:dan|sama|&)\s+/i).map((x) => x.trim()).filter(Boolean);
     if (!segs.length) return null;
     const items = [];
-    for (const seg of segs) {
+    let dateText = '';
+    let trailing = false;
+    for (let seg of segs) {
+      const rel = date_().relative(seg, new Date());
+      if (rel) {
+        const at = seg.toLowerCase().indexOf(rel.matched);
+        trailing = !dateText && items.length > 0 && at + rel.matched.length === seg.length;
+        dateText = rel.matched;
+        seg = (seg.slice(0, at) + ' ' + seg.slice(at + rel.matched.length)).trim();
+        if (!seg) continue;
+      } else trailing = false;
       const it = segment_(seg);
       if (!it) return null;
-      items.push(it);
+      items.push(Object.assign(it, { dateText }));
     }
+    if (!items.length) return null;
+    if (trailing) items.forEach((it) => { it.dateText = dateText; });
     return { items: items.slice(0, MAX_ITEMS), truncated: items.length > MAX_ITEMS };
   }
 
-  return { parse, detectAccount, MAX_ITEMS };
+  return { parse, detectAccount, mentionsNumber, MAX_ITEMS };
 })();
 
 if (typeof module !== 'undefined') module.exports = { FastPath };

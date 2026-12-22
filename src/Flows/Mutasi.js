@@ -13,6 +13,7 @@ const Mutasi = (() => {
   const BANKS = ['BCA', 'BNI', 'Jago'];
   const INCOME_CATS = ['income-split-refund', 'income-freelance', 'income-sales', 'income-others'];
   const MAX_UNREADABLE_CARDS = 3;
+  const MAX_ROWS_PER_CARD = 20;
   /** Account/card numbers never reach the Sheet (SEC-1): long digit runs in free text are masked. */
   const mask_ = (s) => String(s || '').replace(/\d[\d -]{6,}\d/g, (m) => '••' + m.replace(/\D/g, '').slice(-3));
 
@@ -77,7 +78,8 @@ const Mutasi = (() => {
 
     if (mode === 'mutasi') {
       if (info.to) deps.store.setState('last_verified_' + account, info.to);
-      deps.tg.send(msg.chat_id, MSG().mutasiSummary(info, written, o));
+      deps.tg.send(msg.chat_id, MSG().mutasiSummary(info, written.slice(0, MAX_ROWS_PER_CARD), o));
+      for (let i = MAX_ROWS_PER_CARD; i < written.length; i += MAX_ROWS_PER_CARD) deps.tg.send(msg.chat_id, MSG().mutasiRows(written.slice(i, i + MAX_ROWS_PER_CARD), o));
     } else {
       if (written.length) deps.tg.send(msg.chat_id, MSG().confirmCard(written, o));
       merged.forEach((r) => deps.tg.send(msg.chat_id, MSG().mergedCard(r, o)));
@@ -85,7 +87,7 @@ const Mutasi = (() => {
     }
     questions.forEach((q) => ask_(q, msg.chat_id, deps, o));
     unreadable.slice(0, MAX_UNREADABLE_CARDS).forEach((raw) => {
-      LG().ask('unreadable_row', { raw: String(raw || '').slice(0, 80), account }, msg.chat_id, deps, (pid) => MSG().unreadableRow(pid, raw));
+      LG().ask('unreadable_row', { raw: String(raw || '').slice(0, 80), account }, msg.chat_id, deps, (pid) => MSG().unreadableRow(pid, raw, account));
     });
     return { info, written };
   }

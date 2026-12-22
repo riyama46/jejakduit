@@ -9,6 +9,7 @@ const EmailIngest = (() => {
   const ST = () => (typeof SelfTransfer !== 'undefined' ? SelfTransfer : require('./SelfTransfer.js').SelfTransfer);
   const MSG = () => (typeof Messages !== 'undefined' ? Messages : require('../Messages.js').Messages);
   const D = () => (typeof DateWib !== 'undefined' ? DateWib : require('../Core/DateWib.js').DateWib);
+  const MAX_PER_CARD = 10;
   const SILENT = { disable_notification: true };
 
   /** @return {{written:number, merged:number, asked:number, unparsed:number, skipped:number, error?:string}} */
@@ -50,10 +51,10 @@ const EmailIngest = (() => {
             out.asked++;
             const o = LG().opts(ctx, D().ymd(deps.now()));
             LG().ask('possible_duplicate', { candidate: row, match_ids: s.matches.map((x) => x.id) }, chatId, deps,
-              (pid) => MSG().possibleDuplicate(pid, row, s.matches, o));
+              (pid) => MSG().possibleDuplicate(pid, row, s.matches, o), SILENT);
           } else toWrite.push(row);
         });
-        if (c.ask) { out.asked++; ST().ask(c.ask.row, 'to', chatId, deps); }
+        if (c.ask) { out.asked++; ST().ask(c.ask.row, 'to', chatId, deps, SILENT); }
         if (toWrite.length) fresh.push.apply(fresh, deps.store.appendTransactions(toWrite));
         deps.gmail.mark(m.id, 'processed');
       } catch (e) {
@@ -65,7 +66,8 @@ const EmailIngest = (() => {
     out.written = fresh.length;
     if (fresh.length) {
       const o = LG().opts(ctx, D().ymd(deps.now()));
-      deps.tg.send(chatId, MSG().emailBatchCard(fresh, o), SILENT);
+      // A first run can bring in a week of mail: keep each card readable and under Telegram's 4096 characters.
+      for (let i = 0; i < fresh.length; i += MAX_PER_CARD) deps.tg.send(chatId, MSG().emailBatchCard(fresh.slice(i, i + MAX_PER_CARD), o), SILENT);
     }
     return out;
   }

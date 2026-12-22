@@ -10,7 +10,7 @@ const Commands = (() => {
 
   function summary_(msg, deps) {
     const today = D().ymd(deps.now());
-    const ym = RP().monthArg(String(msg.text).trim().split(/\s+/)[1] || '', today);
+    const ym = RP().monthArg(String(msg.text).trim().split(/\s+/).slice(1).join(' '), today);
     if (!ym) { deps.tg.send(msg.chat_id, MSG().summaryBadMonth()); return { status: 'done' }; }
     const s = RP().summarize(deps.store.transactionsSince(ym + '-01'), ym);
     deps.tg.send(msg.chat_id, MSG().summaryCard(ym, s, LG().opts(deps.store.context(), today)));

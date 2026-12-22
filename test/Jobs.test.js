@@ -105,7 +105,7 @@ describe('Messages for jobs (DESIGN_SPEC §4)', () => {
     expect(c.keyboard[0].map((b) => b.text)).toEqual(['Cek dompet', 'Nanti pas rekap']);
   });
   it('alerts', () => {
-    expect(Messages.alert({ kind: 'errors', errKind: 'openai_429', n: 6 }).text).toBe('OpenAI gagal 6 kali hari ini (rate limit). Pesan yang gagal ada di /review, bisa kamu kirim ulang.');
+    expect(Messages.alert({ kind: 'errors', errKind: 'openai_429', n: 6 }).text).toBe('OpenAI gagal 6 kali hari ini (rate limit). Pesan yang gagal belum tercatat, jadi perlu kamu kirim ulang.');
     expect(Messages.alert({ kind: 'llm_quota', pct: 82 }).text).toBe('Pemakaian AI bulan ini sudah 82% dari batas. Teks sederhana tetap jalan tanpa AI.');
     expect(Messages.alert({ kind: 'bca_email' }).text).toMatch(/^Sudah 3 hari nggak ada email transaksi BCA/);
     expect(Messages.alert({ kind: 'errors', errKind: 'weird<x>', n: 7 }).text).toBe('Error weird&lt;x&gt; 7 kali hari ini. Detailnya ada di tab ErrorLog.');
@@ -126,7 +126,7 @@ describe('WeeklyRecap flow', () => {
     h.pending.push({ id: 'P0009', kind: 'cash_check', status: 'open' }, { id: 'P0010', kind: 'income_type', status: 'open' });
     const r = WeeklyRecap.run(h.deps);
     expect(h.sent[0].text).toBe('Rekap minggu ini (7–13 Des)\nKeluar Rp55.000 (minggu lalu Rp25.000)\n' +
-      'Food Rp40.000 · Parking / PakOgah Rp15.000\n1 dari 2 transaksi sudah tercatat ✓\n2 hal perlu dicek, buka /review.\n\n' +
+      'Food Rp40.000 · Parking / PakOgah Rp15.000\n1 dari 2 transaksi sudah cocok dengan bank ✓\n2 hal perlu dicek, buka /review.\n\n' +
       'Biar saldonya akurat, kirim screenshot mutasi:\nBCA sejak 4 Des · BNI belum pernah · Jago belum pernah\n\n' +
       'Uang di dompet sekarang berapa? Balas angkanya aja, misal 150rb.');
     expect(h.pending.find((p) => p.id === 'P0009').status).toBe('expired');

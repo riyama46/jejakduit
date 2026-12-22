@@ -21,8 +21,13 @@ const Router = (() => {
 
   function kindOf_(m) {
     if (m.voice) return 'voice';
-    if (m.photo) return 'photo';
-    return 'text';
+    if (photoOf_(m)) return 'photo';
+    return m.text ? 'text' : 'other'; // sticker, video, location, ...
+  }
+  /** Largest photo size, or an image sent as a file (uncompressed screenshot). */
+  function photoOf_(m) {
+    if (m && m.photo && m.photo.length) return m.photo[m.photo.length - 1];
+    return m && m.document && /^image\//.test(m.document.mime_type || '') ? m.document : null;
   }
 
   function route(update, deps) {
@@ -36,30 +41,33 @@ const Router = (() => {
     if (deps.store.inboxSeen(update.update_id)) return 'duplicate';
 
     const kind = cq ? 'callback' : update.edited_message ? 'edited' : kindOf_(m);
-    deps.store.inboxStart({
-      update_id: update.update_id, chat_id: chatId, kind,
-      msg_date: m ? D().iso(D().fromUnix(m.date)) : '', text: cq ? cq.data : String((m && (m.text || m.caption)) || '').slice(0, 500),
-      file_id: m && m.voice ? m.voice.file_id : m && m.photo ? m.photo[m.photo.length - 1].file_id : '',
-    });
-
     let status = 'done'; let error = '';
     try {
+      deps.store.inboxStart({
+        update_id: update.update_id, chat_id: chatId, kind,
+        msg_date: m ? D().iso(D().fromUnix(m.date)) : '', text: cq ? cq.data : String((m && (m.text || m.caption)) || '').slice(0, 500),
+        file_id: m && m.voice ? m.voice.file_id : photoOf_(m) ? photoOf_(m).file_id : '',
+      });
       if (kind === 'callback') status = callback_(cq, deps);
       else if (kind === 'edited') { deps.tg.send(chatId, MSG().editIgnored()); status = 'ignored'; }
+      else if (kind === 'other') { deps.tg.send(chatId, MSG().unsupported()); status = 'ignored'; }
       else {
         const msg = { update_id: update.update_id, chat_id: chatId, message_id: m.message_id, date: m.date, text: m.text || '', caption: m.caption || '' };
         let r;
         if (kind === 'voice') r = VE().handle(Object.assign(msg, { voice: m.voice }), deps);
-        else if (kind === 'photo') r = PE().handle(Object.assign(msg, { photo: m.photo[m.photo.length - 1] }), deps);
+        else if (kind === 'photo') r = PE().handle(Object.assign(msg, { photo: photoOf_(m) }), deps);
         else r = /^\//.test(msg.text.trim()) ? CMD().handle(msg, deps) : TE().handle(msg, deps);
         status = r.status; error = r.error || '';
       }
     } catch (e) {
       status = 'error'; error = e.message;
       deps.store.logError('Router', e.kind || 'exception', e.message, update.update_id, {});
-      try { deps.tg.send(chatId, e.kind === 'lock_timeout' ? MSG().sheetBusy() : MSG().llmFailed()); } catch (e2) { /* nothing else to do */ }
+      try {
+        if (cq) deps.tg.answerCallback(cq.id, MSG().tapFailed());
+        else deps.tg.send(chatId, e.kind === 'lock_timeout' ? MSG().sheetBusy() : /^openai/.test(e.kind || '') ? MSG().llmFailed() : MSG().failed());
+      } catch (e2) { /* nothing else to do */ }
     }
-    deps.store.inboxFinish(update.update_id, status, error);
+    try { deps.store.inboxFinish(update.update_id, status, error); } catch (e) { deps.store.logError('Router', e.kind || 'exception', 'inboxFinish: ' + e.message, update.update_id, {}); }
     return status;
   }
 
@@ -69,7 +77,7 @@ const Router = (() => {
   function callback_(cq, deps) {
     const parts = String(cq.data || '').split('|');
     const cb = {
-      chat_id: cq.message.chat.id, message_id: cq.message.message_id, callback_id: cq.id,
+      chat_id: cq.message.chat.id, message_id: cq.message.message_id, callback_id: cq.id, text: cq.message.text || '',
       keyboard: cq.message.reply_markup && cq.message.reply_markup.inline_keyboard,
     };
     const op = parts[0];

@@ -69,9 +69,19 @@ describe('DateWib.relative', () => {
     ['3 des makan 25rb', '2026-12-03'],
     ['9 Dec kopi', '2026-12-09'],
     ['kopi 18 rb 3 des', '2026-12-03'],
+    ['3 hari lalu', '2026-12-08'],
+    ['dua hari yang lalu', '2026-12-09'],
+    ['semalam nasi goreng 25rb', '2026-12-10'],
+    ['senin lalu', '2026-12-07'],
+    ['jumat makan 20rb', '2026-12-04'],
+    ['hari minggu parkir 5rb', '2026-12-06'],
+    ['nasi berkah jumat 20rb', null],
   ])('%s -> %s', (text, expected) => {
     const r = DateWib.relative(text, NOW);
     expect(r ? r.date : null).toBe(expected);
+  });
+  it('"minggu lalu" is no single day: ask', () => {
+    expect(DateWib.relative('makan minggu lalu 20rb', NOW)).toMatchObject({ ask: true });
   });
   it('returns the matched phrase so callers can strip it', () => {
     expect(DateWib.relative('kemarin bensin 50rb', NOW).matched).toBe('kemarin');

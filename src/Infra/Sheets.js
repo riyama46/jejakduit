@@ -21,11 +21,9 @@ const Sheets = (() => {
   }
   /** All rows as objects; each has _row (1-based sheet row). */
   function readAll(name) {
-    const sh = sheet_(name);
-    const hs = headers(name);
-    const n = sh.getLastRow() - 1;
-    if (n <= 0) return [];
-    return sh.getRange(2, 1, n, hs.length).getValues().map((vals, i) => {
+    const all = sheet_(name).getDataRange().getValues(); // one call for headers + rows
+    const hs = all[0].map(String);
+    return all.slice(1).map((vals, i) => {
       const o = { _row: i + 2 };
       hs.forEach((h, j) => { if (h) o[h] = cell_(h, vals[j]); });
       return o;

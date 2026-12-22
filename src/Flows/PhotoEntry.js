@@ -100,7 +100,7 @@ const PhotoEntry = (() => {
     const o = LG().opts(deps.store.context(), D().ymd(deps.now()));
     const s = LG().settle(row, deps);
     let card; let pid;
-    if (s.kind === 'merge') card = MSG().mergedCard(s.row, o);
+    if (s.kind === 'merge') card = LG().mergedCard(s, row, deps, o);
     else if (s.kind === 'ambiguous') {
       pid = deps.store.addPending({ kind: 'possible_duplicate', payload_json: JSON.stringify({ candidate: row, match_ids: s.matches.map((m) => m.id) }), created_at: D().iso(deps.now()) });
       card = MSG().possibleDuplicate(pid, row, s.matches, o);

@@ -7,8 +7,15 @@ describe('Report.monthArg', () => {
   it('defaults to the current month', () => expect(Report.monthArg('', '2026-12-12')).toBe('2026-12'));
   it('accepts YYYY-MM', () => expect(Report.monthArg('2026-11', '2026-12-12')).toBe('2026-11'));
   it('accepts YYYY-M', () => expect(Report.monthArg('2026-3', '2026-12-12')).toBe('2026-03'));
+  it.each([['nov', '2026-11'], ['November 2025', '2025-11'], ['bulan lalu', '2026-11'], ['lalu', '2026-11'], ['bulan ini', '2026-12']])('%s -> %s', (a, e) => {
+    expect(Report.monthArg(a, '2026-12-12')).toBe(e);
+  });
+  it('a month name later than today means last year; last month crosses the year', () => {
+    expect(Report.monthArg('des', '2027-01-03')).toBe('2026-12');
+    expect(Report.monthArg('bulan lalu', '2027-01-03')).toBe('2026-12');
+  });
   it('rejects junk and bad months', () => {
-    expect(Report.monthArg('november', '2026-12-12')).toBeNull();
+    expect(Report.monthArg('kemarin', '2026-12-12')).toBeNull();
     expect(Report.monthArg('2026-13', '2026-12-12')).toBeNull();
   });
 });

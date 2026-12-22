@@ -18,9 +18,10 @@ const Review = (() => {
     const M = MSG();
     const c = pl.candidate;
     switch (p.kind) {
-      case 'amount_suspicious': return c ? M.amountSuspicious(p.id, c.amount) : null;
+      case 'amount_suspicious': return c ? M.amountSuspicious(p.id, c.amount, c.note) : null;
       case 'possible_duplicate': {
-        const matches = (pl.match_ids || []).map((id) => deps.store.getTransaction(id)).filter((r) => r && r.status === 'ok');
+        // Keep positions: a button's option is the index in match_ids.
+        const matches = (pl.match_ids || []).map((id) => deps.store.getTransaction(id)).map((r) => (r && r.status === 'ok' ? r : null));
         return c ? M.withHeading(pl.heading, M.possibleDuplicate(p.id, c, matches, o)) : null;
       }
       case 'self_transfer_target': case 'self_transfer_source':
@@ -32,7 +33,7 @@ const Review = (() => {
         return row && row.status === 'ok' ? M.incomeType(p.id, row) : null;
       }
       case 'mutasi_account': return M.mutasiAccount(p.id, pl.options || []);
-      case 'unreadable_row': return M.unreadableRow(p.id, pl.raw);
+      case 'unreadable_row': return M.unreadableRow(p.id, pl.raw, pl.account);
       case 'cash_big_diff': return M.cashBigDiff(p.id, pl.amount);
       case 'cash_check': return M.reviewCashAsk();
       default: return null;

@@ -32,16 +32,28 @@ const Messages = (() => {
     if (rows.length === 1) {
       const id = rows[0].id;
       if (isVoid_(rows[0])) return [[{ text: 'Balikin', callback_data: `ur|${id}` }]];
-      return [[{ text: 'Ganti kategori', callback_data: `c|${id}` }, { text: 'Ganti akun', callback_data: `a|${id}` }, { text: 'Undo', callback_data: `u|${id}` }]];
+      const rest = [{ text: 'Ganti akun', callback_data: `a|${id}` }, { text: 'Undo', callback_data: `u|${id}` }];
+      if (rows[0].type === 'transfer') return [rest]; // transfers have no category
+      if (rows[0].flag === 'others_uncat') return [[{ text: 'Pilih kategori', callback_data: `c|${id}` }], rest];
+      return [[{ text: 'Ganti kategori', callback_data: `c|${id}` }].concat(rest)];
     }
-    if (rows.length > 3) return [];
+    if (rows.length > 3) return editButtons_(rows, 'c');
     return rows.map((r, i) => (isVoid_(r)
       ? [{ text: `Balikin #${i + 1}`, callback_data: `ur|${r.id}` }]
       : [
         { text: `Kategori #${i + 1}`, callback_data: `c|${r.id}` },
         { text: `Akun #${i + 1}`, callback_data: `a|${r.id}` },
         { text: `Undo #${i + 1}`, callback_data: `u|${r.id}` },
-      ]));
+      ].slice(r.type === 'transfer' ? 1 : 0)));
+  }
+  /** [Ubah #n] per row, 4 per line. from = card kind for Cards.restore ('' email, c confirm, l /last, s mutasi). */
+  function editButtons_(rows, from) {
+    const btns = rows.map((r, i) => (isVoid_(r)
+      ? { text: `Balikin #${i + 1}`, callback_data: `ur|${r.id}` }
+      : { text: `Ubah #${i + 1}`, callback_data: `m|${r.id}${from ? '|' + from : ''}` }));
+    const kb = [];
+    for (let i = 0; i < btns.length; i += 4) kb.push(btns.slice(i, i + 4));
+    return kb;
   }
 
   /** Line for a voided row: struck through + "Dibatalkan" (DESIGN_SPEC Undo). */
@@ -53,7 +65,10 @@ const Messages = (() => {
   /** ConfirmCard for newly written rows (also rebuilt after Kategori/Akun/Undo). note = extra last line. */
   function confirmCard(rows, opts, note) {
     const lines = rows.map((r) => cardLine_(r, opts));
-    let text = rows.length === 1 ? `Dicatat: ${lines[0]}` : `Dicatat ${rows.length} transaksi:\n${lines.join('\n')}`;
+    const n = rows.length > 3 ? (i) => `${i + 1}. ` : () => ''; // numbers match [Ubah #n]
+    let text = `Dicatat ${rows.length} transaksi:\n${lines.map((l, i) => n(i) + l).join('\n')}`;
+    if (rows.length === 1) text = isVoid_(rows[0]) ? `Dibatalkan: <s>${line(rows[0], opts)}</s>` : `Dicatat: ${lines[0]}`;
+    if (rows.length === 1 && !isVoid_(rows[0]) && rows[0].flag === 'others_uncat' && !note) text += '\nAku belum tahu ini kategori apa.';
     if (note) text += `\n${note}`;
     const kb = rowButtons_(rows);
     return kb.length ? { text, keyboard: kb } : { text };
@@ -86,26 +101,33 @@ const Messages = (() => {
   /** "Oke, Kopi Contoh → Food. Lain kali otomatis." */
   const ruleLearned = (merchant, categoryName) => `Oke, ${fmt_().esc(merchant)} → ${fmt_().esc(categoryName)}. Lain kali otomatis.`;
 
-  /** /last: n rows with Undo per row. */
-  function lastList(rows, opts) {
+  /** /last: n rows, [Ubah #n] opens Kategori / Akun / Undo for that row. */
+  function lastList(rows, opts, note) {
     if (!rows.length) return { text: 'Belum ada transaksi.' };
     return {
-      text: `${rows.length} transaksi terakhir:\n` + rows.map((r, i) => `${i + 1}. ${cardLine_(r, opts)}`).join('\n'),
-      keyboard: [rows.map((r, i) => ({ text: `Undo #${i + 1}`, callback_data: `u|${r.id}` }))].filter((x) => x.length),
+      text: `${rows.length} transaksi terakhir:\n` + rows.map((r, i) => `${i + 1}. ${cardLine_(r, opts)}`).join('\n') + (note ? `\n${note}` : ''),
+      keyboard: editButtons_(rows, 'l'),
     };
   }
   const nothingToUndo = () => ({ text: 'Nggak ada transaksi dari 24 jam terakhir yang bisa di-Undo.' });
 
-  /** ConfirmCard when the entry merged into an existing row (e.g. from email). */
-  function mergedCard(row, opts) {
+  /**
+   * ConfirmCard when the entry merged into an existing row (e.g. from email).
+   * pendingId (optional) adds [Bukan, catat baru] for a second purchase of the same amount.
+   */
+  function mergedCard(row, opts, pendingId, note) {
+    const first = row.type === 'transfer' ? [] : [{ text: 'Ganti kategori', callback_data: `c|${row.id}` }];
+    const keyboard = [first.concat([{ text: 'Ganti akun', callback_data: `a|${row.id}` }])];
+    if (pendingId) keyboard.push([{ text: 'Bukan, catat baru', callback_data: `p|${pendingId}|0` }]);
     const from = row.verified_by === 'email' || row.email_msg_id ? `dari email ${fmt_().esc(row.account)}` : 'di catatan';
-    return { text: `Sudah ada ${from}, jadi nggak aku catat dua kali.\n${line(row, Object.assign({}, opts, { showTime: true }))}` };
+    return { text: `Sudah ada ${from}, jadi nggak aku catat dua kali.\n${line(row, Object.assign({}, opts, { showTime: true }))}${note ? `\n${note}` : ''}`, keyboard };
   }
 
-  function amountSuspicious(pendingId, amount) {
+  /** desc: which item this is about, needed when the question stands away from Pal's message. */
+  function amountSuspicious(pendingId, amount, desc) {
     const F = fmt_();
     return {
-      text: `${F.rupiah(amount)} kecil banget. Maksudnya ${F.rupiah(amount * 1000)}?`,
+      text: `${F.rupiah(amount)}${desc ? ` untuk "${F.esc(desc)}"` : ''} kecil banget. Maksudnya ${F.rupiah(amount * 1000)}?`,
       keyboard: [[
         { text: F.rupiah(amount * 1000), callback_data: `p|${pendingId}|0` },
         { text: F.rupiah(amount), callback_data: `p|${pendingId}|1` },
@@ -114,18 +136,33 @@ const Messages = (() => {
     };
   }
 
-  /** possible_duplicate: matches = rows; last option = new transaction. */
+  /**
+   * possible_duplicate. matches = rows in the order of the Pending's match_ids; null = row no longer there.
+   * The option in a button is the position in match_ids; DUP_NEW = new transaction, DUP_CANCEL = drop it.
+   */
+  const DUP_NEW = 99;
+  const DUP_CANCEL = 98;
   function possibleDuplicate(pendingId, cand, matches, opts) {
     const F = fmt_();
     const when = cand.txn_date === opts.today ? 'hari ini' : `tanggal ${F.dateShort(cand.txn_date, opts.today)}`;
-    const buttons = matches.slice(0, 3).map((m, i) => ({
-      text: `${m.txn_time || F.dateShort(m.txn_date, opts.today)} ${F.cap(m.note || m.merchant || '')}`.slice(0, 20),
+    const what = F.cap(cand.note || cand.merchant || '').slice(0, 40);
+    const live = matches.filter(Boolean).length;
+    const newBtn = { text: 'Transaksi baru', callback_data: `p|${pendingId}|${DUP_NEW}` };
+    if (!live) {
+      return {
+        text: `${what ? F.esc(what) + ' ' : ''}${F.rupiah(cand.amount)} di ${F.esc(cand.account)} ${when} belum dicatat. Catat sekarang?`,
+        keyboard: [[newBtn, { text: 'Batal', callback_data: `p|${pendingId}|${DUP_CANCEL}` }]],
+      };
+    }
+    // One button per line, so the time and name stay readable on a phone.
+    const keyboard = matches.map((m, i) => m && [{
+      text: `${m.txn_time || F.dateShort(m.txn_date, opts.today)} ${F.cap(m.note || m.merchant || '')}`.trim().slice(0, 40),
       callback_data: `p|${pendingId}|${i}`,
-    }));
-    buttons.push({ text: 'Transaksi baru', callback_data: `p|${pendingId}|${buttons.length}` });
+    }]).filter(Boolean).slice(0, 5);
+    keyboard.push([newBtn]);
     return {
-      text: `Ada ${matches.length} transaksi ${F.rupiah(cand.amount)} di ${F.esc(cand.account)} ${when}. Yang ini sama dengan yang mana?`,
-      keyboard: [buttons],
+      text: `Ada ${live} transaksi ${F.rupiah(cand.amount)} di ${F.esc(cand.account)} ${when}. Yang ini${what ? ` ("${F.esc(what)}")` : ''} sama dengan yang mana?`,
+      keyboard,
     };
   }
 
@@ -139,12 +176,7 @@ const Messages = (() => {
     });
     let text = `${rows.length} transaksi baru dari email:\n${lines.join('\n')}`;
     if (note) text += `\n${note}`;
-    const btns = rows.map((r, i) => (isVoid_(r)
-      ? { text: `Balikin #${i + 1}`, callback_data: `ur|${r.id}` }
-      : { text: `Ubah #${i + 1}`, callback_data: `m|${r.id}` }));
-    const kb = [];
-    for (let i = 0; i < btns.length; i += 4) kb.push(btns.slice(i, i + 4));
-    return { text, keyboard: kb };
+    return { text, keyboard: editButtons_(rows, '') };
   }
   /** Row menu from [Ubah #n]: Kategori / Akun / Undo / Kembali. */
   function rowMenu(row, opts) {
@@ -216,8 +248,13 @@ const Messages = (() => {
     if (info.ask) counts.push(`${info.ask} perlu kamu cek`);
     if (info.skipped) counts.push(`${info.skipped} dilewati (masih pending)`);
     if (info.unreadable) counts.push(`${info.unreadable} nggak kebaca`);
-    const lines = rows.map((r) => line(Object.assign({}, r, { source: 'text' }), opts));
-    return { text: [`Mutasi ${F.esc(info.account)}${range}: ${info.total} baris.`, counts.join(', ') + '.'].concat(lines).join('\n') };
+    const head = `Mutasi ${F.esc(info.account)}${range}: ${info.total} baris.\n${counts.join(', ')}.`;
+    return rows.length ? withHeading(head, mutasiRows(rows, opts)) : { text: head };
+  }
+  /** The new rows of a mutasi with [Ubah #n]; also rebuilt under its summary after an edit. */
+  function mutasiRows(rows, opts, note) {
+    const lines = rows.map((r) => cardLine_(Object.assign({}, r, { source: 'text' }), opts));
+    return { text: lines.join('\n') + (note ? `\n${note}` : ''), keyboard: editButtons_(rows, 's') };
   }
   /** income_type (SplitRefund). */
   const INCOME_TYPES = ['Ganti patungan', 'Freelance', 'Jual barang', 'Lainnya'];
@@ -234,9 +271,9 @@ const Messages = (() => {
     const F = fmt_();
     return { text: `Oke, dicatat sebagai ${INCOME_TYPES[option].toLowerCase()}: + ${F.rupiah(row.amount)} · ${F.esc(row.account)} · ${F.esc(opts.categoryName(row.category_id))}` };
   }
-  function unreadableRow(pendingId, raw) {
+  function unreadableRow(pendingId, raw, account) {
     return {
-      text: `1 baris mutasi nggak kebaca: '${fmt_().esc(String(raw || '').slice(0, 60))}'. Ketik nominal dan keterangannya, atau lewati.`,
+      text: `1 baris mutasi nggak kebaca: '${fmt_().esc(String(raw || '').slice(0, 60))}'. Ketik nominal dan keterangannya${account ? ` (misal: makan 25rb ${fmt_().esc(String(account).toLowerCase())})` : ''}, atau lewati.`,
       keyboard: [[{ text: 'Lewati', callback_data: `p|${pendingId}|0` }]],
     };
   }
@@ -244,7 +281,8 @@ const Messages = (() => {
 
   const help = () => ({
     text: 'Ketik aja seperti chat:\n• kopi 18rb\n• parkir 5rb, makan siang 30rb bni\n• kemarin bensin 50rb cash\n' +
-      'Kirim foto struk atau screenshot mutasi, atau voice note.\nTransaksi myBCA masuk sendiri dari email.',
+      'Kirim foto struk atau screenshot mutasi, atau voice note.\nTransaksi myBCA masuk sendiri dari email.\n' +
+      'Salah catat? Tap tombol di kartunya, atau /last untuk yang sebelumnya. Perintah lain ada di tombol Menu.',
   });
   /** /start = /help + setup status line. checks = [{label, ok, fix}] */
   function start(checks) {
@@ -254,6 +292,11 @@ const Messages = (() => {
   }
 
   const noAmount = () => ({ text: 'Aku nggak nemu nominal di situ. Contoh: kopi 18rb atau makan 25rb cash.' });
+  const amountOnly = (amount) => ({ text: `${fmt_().rupiah(amount)} buat apa? Kirim dengan keterangannya, misal: kopi ${fmt_().rupiah(amount).slice(2)}.` });
+  const unsupported = () => ({ text: 'Aku cuma bisa baca teks, voice note, dan foto. Kirim salah satunya ya.' });
+  /** Anything unexpected that is not the AI: the row may already be written, so check before resending. */
+  const failed = () => ({ text: 'Ada yang gagal di sisiku. Cek /last dulu: kalau belum tercatat, kirim ulang.' });
+  const tapFailed = () => 'Gagal, coba tap lagi.';
   const llmFailed = () => ({ text: 'Gagal baca pesan ini (AI lagi error). Pesanmu aman di log, kirim ulang aja beberapa menit lagi.' });
   const quotaReached = () => ({ text: 'Kuota AI bulan ini habis, jadi aku cuma bisa baca format sederhana. Contoh: kopi 18rb atau makan 25rb cash.' });
   const editIgnored = () => ({ text: 'Edit pesan nggak aku proses. Pakai Undo lalu kirim ulang.' });
@@ -295,7 +338,7 @@ const Messages = (() => {
     const lines = [`Rekap minggu ini (${weekRange_(r.week.start, r.week.end)})`];
     lines.push(`Keluar ${F.rupiah(r.stats.total)} (minggu lalu ${F.rupiah(r.prevTotal)})`);
     if (r.stats.top.length) lines.push(r.stats.top.map((t) => `${F.esc(opts.categoryName(t.category_id))} ${F.rupiah(t.amount)}`).join(' · '));
-    if (r.stats.count) lines.push(`${r.stats.verified} dari ${r.stats.count} transaksi sudah tercatat ✓`);
+    if (r.stats.count) lines.push(`${r.stats.verified} dari ${r.stats.count} transaksi sudah cocok dengan bank ✓`);
     if (r.review) lines.push(`${r.review} hal perlu dicek, buka /review.`);
     if (r.mutasi.length) {
       lines.push('', 'Biar saldonya akurat, kirim screenshot mutasi:');
@@ -331,7 +374,7 @@ const Messages = (() => {
     const why = { openai_429: 'OpenAI gagal', openai_5xx: 'OpenAI gagal', telegram_429: 'Kirim ke Telegram gagal', telegram_5xx: 'Kirim ke Telegram gagal', parse_email: 'Email bank nggak kebaca', lock_timeout: 'Sheet sibuk' };
     const what = why[k] || (/^openai/.test(k) ? 'OpenAI gagal' : `Error ${fmt_().esc(k)}`);
     const note = k === 'openai_429' ? ' (rate limit)' : '';
-    const tail = /^openai/.test(k) ? ' Pesan yang gagal ada di /review, bisa kamu kirim ulang.' : ' Detailnya ada di tab ErrorLog.';
+    const tail = /^openai/.test(k) ? ' Pesan yang gagal belum tercatat, jadi perlu kamu kirim ulang.' : ' Detailnya ada di tab ErrorLog.';
     return { text: `${what} ${a.n} kali hari ini${note}.${tail}` };
   }
 
@@ -357,10 +400,11 @@ const Messages = (() => {
     if (s.rest.count) lines.push(`• Lainnya (${s.rest.count} kategori) ${F.rupiah(s.rest.amount)}`);
     return { text: lines.join('\n') };
   }
-  const summaryBadMonth = () => ({ text: 'Format bulannya YYYY-MM, misal /summary 2026-11.' });
+  const summaryBadMonth = () => ({ text: 'Bulannya nggak kebaca. Contoh: /summary nov atau /summary 2026-11.' });
 
   /** CashCheck */
   const cashUsage = () => ({ text: 'Tulis uang di dompet sekarang, contoh /cash 150rb.' });
+  const cashSmall = (amount) => ({ text: `${fmt_().rupiah(amount)} kecil banget. Kalau maksudnya ${fmt_().rupiah(amount * 1000)}, kirim ${amount}rb. Kalau memang segitu, kirim ${fmt_().rupiah(amount)}.` });
   const cashMatch = () => ({ text: 'Pas! Saldo cash sudah sesuai.' });
   const cashNoAccount = () => ({ text: 'Akun Cash nggak ada di tab Accounts, jadi belum bisa aku cek.' });
   const cashHeading = (recorded, counted) => `Cash tercatat ${signed_(recorded)}, di dompet ${fmt_().rupiah(counted)}.`;
@@ -396,6 +440,7 @@ const Messages = (() => {
   const withHeading = (heading, card) => (heading ? Object.assign({}, card, { text: `${heading}\n${card.text}` }) : card);
 
   return {
+    DUP_NEW, DUP_CANCEL, mutasiRows, amountOnly, unsupported, failed, tapFailed, cashSmall,
     line, confirmCard, mergedCard, amountSuspicious, possibleDuplicate, help, start, noAmount, llmFailed, quotaReached,
     editIgnored, sheetBusy, tooManyItems, dateUnclear, unknownCommand, buttonExpired, alreadyProcessed, notYet, cancelled, setupChecks,
     categoryGroups, categoryList, accountList, ruleLearned, lastList, nothingToUndo,
