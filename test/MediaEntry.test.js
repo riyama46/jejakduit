@@ -23,7 +23,7 @@ describe('VoiceEntry', () => {
     const h = setup({ aiResult: 'parkir 5rb cash' });
     expect(h.voice()).toBe('done');
     expect(h.tx[0]).toMatchObject({ source: 'voice', raw_input: 'parkir 5rb cash', tg_file_id: 'VOICE1', account: 'Cash', amount: 5000 });
-    expect(h.sent[0].text).toBe('🎙 "parkir 5rb cash"\nDicatat: − Rp5.000 Parkir · Cash · Parking / PakOgah · suara');
+    expect(h.sent[0].text).toBe('🎙 "parkir 5rb cash"\nDicatat: − Rp5.000 Parkir · Cash · Parking / PakOgah · need · suara');
     expect(h.aiCalls[0].blob).toEqual({ fileId: 'VOICE1' });
   });
   it('> 2 minutes -> rejected without calling AI', () => {
@@ -49,7 +49,7 @@ describe('PhotoEntry receipt', () => {
     const h = setup({ aiResult: doc() });
     h.photo('');
     expect(h.tx[0]).toMatchObject({ amount: 87500, account: 'Cash', items: 3, receipt_total: 87500, note: 'bakso, es teh, kerupuk', merchant: 'Warung Contoh', source: 'photo', batch_id: 'SUQ1', tg_file_id: 'BIG', txn_date: '2026-12-11' });
-    expect(h.sent[0].text).toBe('Struk Warung Contoh, 3 item, total Rp87.500.\nDicatat: − Rp87.500 Warung Contoh · Cash · Food · foto');
+    expect(h.sent[0].text).toBe('Struk Warung Contoh, 3 item, total Rp87.500.\nDicatat: − Rp87.500 Warung Contoh · Cash · Food · need · foto');
     expect(h.aiCalls[0].blob).toEqual({ fileId: 'BIG' });
   });
   it('regresi: same photo twice -> not recorded again', () => {

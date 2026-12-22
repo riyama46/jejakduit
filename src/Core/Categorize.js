@@ -5,6 +5,8 @@
 const Categorize = (() => {
   const merchant_ = () => (typeof Merchant !== 'undefined' ? Merchant : require('./Merchant.js').Merchant);
 
+  const NT = () => (typeof Nature !== 'undefined' ? Nature : require('./Nature.js').Nature);
+
   const truthy_ = (v) => v === true || String(v).toUpperCase() === 'TRUE';
   function fits_(cat, type) {
     if (!truthy_(cat.active)) return false;
@@ -39,7 +41,8 @@ const Categorize = (() => {
   }
 
   /**
-   * @param {{text?:string, merchant?:string, type:string, llmCategoryId?:string}} item
+   * @param {{text?:string, merchant?:string, type:string, llmCategoryId?:string, nature?:string, natureGuess?:string}} item
+   *   nature = the label Pal named himself, natureGuess = the AI's opinion (Core/Nature)
    * @param {{categories:Object[], rules:Object[], locationWords:string[]}} ctx
    * @return {{category_id:string, nature:string, source:string, flag:string, type_override?:string}}
    */
@@ -47,17 +50,19 @@ const Categorize = (() => {
     if (item.type === 'transfer') return { category_id: '', nature: '', source: 'transfer', flag: '' };
     const cats = (ctx.categories || []).filter((c) => fits_(c, item.type));
     const byId = (id) => cats.find((c) => c.id === id);
-    const nat = (cat) => (cat && cat.default_nature) || '';
+    const text = [item.text, item.merchant].filter(Boolean).join(' ');
+    const own = item.type === 'income' ? '' : NT().valid(item.nature);
+    const nat = (cat) => own || NT().of(cat, text, item.natureGuess);
 
     const key = merchant_().normalize(item.merchant || item.text);
     const rule = byRule_(key, ctx.rules || []);
     if (rule) {
       const cat = byId(rule.category_id);
-      const out = { category_id: rule.category_id || '', nature: rule.nature || nat(cat), source: 'rule', flag: '' };
+      const out = { category_id: rule.category_id || '', nature: own || rule.nature || nat(cat), source: 'rule', flag: '' };
       if (rule.type_override) out.type_override = rule.type_override;
       return out;
     }
-    const alias = byAlias_([item.text, item.merchant].filter(Boolean).join(' '), cats, ctx.locationWords);
+    const alias = byAlias_(text, cats, ctx.locationWords);
     if (alias) return { category_id: alias.id, nature: nat(alias), source: 'alias', flag: '' };
     const llm = item.llmCategoryId && byId(item.llmCategoryId);
     if (llm) return { category_id: llm.id, nature: nat(llm), source: 'llm', flag: '' };

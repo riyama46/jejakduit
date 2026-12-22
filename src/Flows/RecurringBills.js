@@ -9,17 +9,20 @@ const RecurringBills = (() => {
   const DD = () => (typeof Dedup !== 'undefined' ? Dedup : require('../Core/Dedup.js').Dedup);
   const CLS = () => (typeof Classify !== 'undefined' ? Classify : require('../Core/Classify.js').Classify);
   const LG = () => (typeof Ledger !== 'undefined' ? Ledger : require('./Ledger.js').Ledger);
+  const NT = () => (typeof Nature !== 'undefined' ? Nature : require('../Core/Nature.js').Nature);
   const active_ = (b) => b.active === true || String(b.active).toUpperCase() === 'TRUE';
   const opts_ = (deps) => LG().opts(deps.store.context(), D().ymd(deps.now()));
 
   /** Recurring row + due date -> Transactions row. */
   function toRow_(b, date, deps) {
     const transfer = b.type === 'transfer';
-    return Object.assign(CLS().blankRow(), {
+    const row = Object.assign(CLS().blankRow(), {
       batch_id: `${b.id}-${date}`, created_at: D().iso(deps.now()), txn_date: date, type: b.type, amount: Number(b.amount),
       account: b.account, to_account: transfer ? b.to_account : '', category_id: transfer ? '' : b.category_id || (b.type === 'income' ? 'income-others' : 'others'),
       nature: transfer ? '' : b.nature || '', note: String(b.name || b.id), source: 'recurring', recurring_id: b.id, confidence: 1,
     });
+    if (!row.nature) row.nature = NT().ofRow(row, deps.store.context().categories);
+    return row;
   }
 
   /** The payment is already in the Sheet: mark it as this bill, no second row. */

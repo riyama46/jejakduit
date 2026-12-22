@@ -5,6 +5,7 @@ Versioning: MAJOR = direction, positioning, information architecture or breaking
 ## [Unreleased]
 Semua di bawah ini sudah ada di main, tapi belum dipasang dan belum dirilis.
 ### Added
+- Label need/want (v1.3.0) terisi sendiri untuk catatan baru dan terlihat di kartu. Ubah dengan "yang tadi want aja", tanya dengan "bulan ini want habis berapa?".
 - PDF (v1.2.0): mutasi/e-statement, daftar belanja, invoice, dan bukti transfer. Bot menampilkan ringkasan dan mencocokkan totalnya dulu; baru dicatat setelah [Catat].
 - `/email 30 nov` (v1.2.0): tarik email bank yang lebih lama dari 7 hari.
 ### Fixed

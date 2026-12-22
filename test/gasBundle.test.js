@@ -24,7 +24,7 @@ describe('Apps Script bundle', () => {
     const h = makeDeps();
     const r = g.TextEntry.handle({ update_id: 1, chat_id: 42, message_id: 1, date: 1796994000, text: 'kopi 18rb' }, h.deps);
     expect(r.status).toBe('done');
-    expect(h.sent[0].text).toBe('Dicatat: − Rp18.000 Kopi · BCA · Food');
+    expect(h.sent[0].text).toBe('Dicatat: − Rp18.000 Kopi · BCA · Food · want');
   });
 });
 

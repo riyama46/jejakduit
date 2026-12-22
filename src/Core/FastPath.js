@@ -16,7 +16,7 @@ const FastPath = (() => {
   ];
   const NOT_EXPENSE = /\b(gaji|salary|terima|diterima|dapat|dapet|masuk|refund|transfer|tf|trf|tarik|withdraw|pindah|kirim ke|bonus|thr)\b/i;
   // Corrections and questions are never a new entry: "yang tadi harusnya 25rb", "makan berapa 7 hari".
-  const NOT_ENTRY = /\?|\b(harus|harusnya|seharusnya|mestinya|salah|ralat|koreksi|ganti|ubah|jadi|jadiin|bukan|bukannya|hapus|batal\w*|yang|yg|berapa|total|cek|lihat|tampilin)\b/i;
+  const NOT_ENTRY = /\?|\b(harus|harusnya|seharusnya|mestinya|salah|ralat|koreksi|ganti|ubah|jadi|jadiin|bukan|bukannya|hapus|batal\w*|yang|yg|berapa|total|cek|lihat|tampilin|need|want)\b/i;
   const ACCOUNT_SUFFIX = /\s+(?:(?:pakai|pake|pkai|via|lewat|dari)\s+)?(koperasi ssr|koperasi|cash|tunai|bca|bni|jago)$/i;
   // "kopi 18rb gopay", "kopi 18rb pakai dana" (bare "dana" also means fund, so it needs the verb)
   const EWALLET_SUFFIX = /\s+(?:(?:pakai|pake|pkai|via|lewat|bayar)\s+(gopay|shopee ?pay|ovo|dana)|(gopay|shopee ?pay|ovo))$/i;

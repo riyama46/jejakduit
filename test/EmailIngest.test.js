@@ -146,7 +146,7 @@ describe('EmailBatchCard buttons', () => {
     tap('cg|T0001|Living');
     tap('cs|T0001|food');
     const last = h.edits[h.edits.length - 1].card;
-    expect(last.text).toMatch(/^2 transaksi baru dari email:\n− Rp32\.000 MCDONALD'S DT12345 · BCA · Food · 18:40\n/);
+    expect(last.text).toMatch(/^2 transaksi baru dari email:\n− Rp32\.000 MCDONALD'S DT12345 · BCA · Food · need · 18:40\n/);
     expect(last.text).toMatch(/Lain kali otomatis\.$/);
     expect(last.keyboard[0].map((b) => b.text)).toEqual(['Ubah #1', 'Ubah #2']);
   });

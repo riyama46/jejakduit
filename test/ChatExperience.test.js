@@ -74,7 +74,7 @@ describe('duplicates', () => {
     h.tap(101, 'Bukan, catat baru');
     expect(h.tx).toHaveLength(2);
     expect(h.tx[0].txn_time).toBe('');
-    expect(h.shown[101].text).toBe('Dicatat: − Rp18.000 Kopi · BCA · Food');
+    expect(h.shown[101].text).toBe('Dicatat: − Rp18.000 Kopi · BCA · Food · want');
     expect(h.deps.store.openPending()).toHaveLength(0);
   });
   it('merged card: category can be changed and the message stays a merged card', () => {
@@ -188,7 +188,7 @@ describe('e-wallet in typed entries (beyond spec v1.0)', () => {
     expect(h.shown[101].text).toBe('Rp18.000 ini bayarnya pakai apa?');
     h.tap(101, 'Cash');
     expect(h.tx[0]).toMatchObject({ account: 'Cash', amount: 18000, category_id: 'food' });
-    expect(h.shown[101].text).toBe('Dicatat: − Rp18.000 Kopi · Cash · Food');
+    expect(h.shown[101].text).toBe('Dicatat: − Rp18.000 Kopi · Cash · Food · want');
   });
   it('AI path, and other items in the message are still recorded', () => {
     const h = chat({ aiResult: { items: [item({ amount: 20000, paid_with: 'shopeepay' }), item({ amount: 5000, note: 'parkir', account: 'Cash' })] } });
