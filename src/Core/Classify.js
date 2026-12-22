@@ -24,11 +24,17 @@ const Classify = (() => {
     try { const a = JSON.parse(stateValue || '[]'); return Array.isArray(a) ? a.filter(Boolean).map(String) : []; } catch (e) { return []; }
   }
 
-  /** Full name -> [name, bank-masked name]; BCA masks "BUDI CONTOH" as "BUDX CONXXX". */
+  /**
+   * Full name -> [name, masked name]. BCA masks and cuts names in mutasi: "BUDI CONTOH PRATAMA" shows up
+   * as "BUDX CONXXX" or "R BUDX CONXXX P" (one-letter title in front, later words cut to an initial).
+   */
   function patternsForName(name) {
     const words = String(name || '').toUpperCase().trim().split(/\s+/).filter(Boolean).map((w) => w.replace(/[^A-Z']/g, '.'));
     if (!words.length) return [];
-    return [words.join(' '), words.map((w) => (w.length > 3 ? w.slice(0, 3) + 'X+' : w)).join(' ')];
+    if (words.length === 1) return [words[0]];
+    const masked = words.slice(0, 2).map((w) => (w.length > 3 ? w.slice(0, 3) + 'X+' : w)).join(' ');
+    const rest = words.slice(2).reduceRight((tail, w) => `(?: ${w[0]}[A-Z]*${tail})?`, '');
+    return [words.join(' '), `(?:[A-Z] )?${masked}${rest}`];
   }
 
   /** True when name fully matches one of Pal's name patterns (case-insensitive, bank masking allowed by the pattern). */
