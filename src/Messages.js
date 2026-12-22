@@ -220,14 +220,20 @@ const Messages = (() => {
       keyboard: [[{ text: 'Oke, jangan dicatat', callback_data: `p|${pendingId}|0` }, { text: 'Bukan, catat', callback_data: `p|${pendingId}|1` }]],
     };
   }
+  /** The same question for a typed or spoken entry: "kopi 18rb gopay". */
+  function ewalletEntry(pendingId, wallet, what, amount) {
+    const F = fmt_();
+    const card = ewalletReceipt(pendingId, wallet);
+    return { text: `${F.esc(F.cap(what))} ${F.rupiah(amount)} dibayar pakai ${F.esc(wallet)} ya? Top up ${F.esc(wallet)} sudah dihitung pengeluaran, jadi ini nggak aku catat lagi biar nggak dobel.`, keyboard: card.keyboard };
+  }
   /** payment_method: options = account names (+ 'GoPay/ShopeePay'). */
-  function paymentMethod(pendingId, amount, options) {
+  function paymentMethod(pendingId, amount, options, typed) {
     const btns = options.map((o, i) => ({ text: o, callback_data: `p|${pendingId}|${i}` }));
     const kb = [];
     for (let i = 0; i < btns.length; i += 3) kb.push(btns.slice(i, i + 3));
-    return { text: `Struk ${fmt_().rupiah(amount)} ini bayarnya pakai apa?`, keyboard: kb };
+    return { text: `${typed ? '' : 'Struk '}${fmt_().rupiah(amount)} ini bayarnya pakai apa?`, keyboard: kb };
   }
-  const ewalletSkipped = () => ({ text: 'Oke, struk ini nggak aku catat (sudah terhitung dari top up).' });
+  const ewalletSkipped = (typed) => ({ text: typed ? 'Oke, nggak aku catat (sudah terhitung dari top up).' : 'Oke, struk ini nggak aku catat (sudah terhitung dari top up).' });
   function mutasiAccount(pendingId, options) {
     return { text: 'Ini mutasi rekening mana?', keyboard: [options.map((o, i) => ({ text: o, callback_data: `p|${pendingId}|${i}` }))] };
   }
@@ -469,7 +475,7 @@ const Messages = (() => {
     categoryGroups, categoryList, accountList, ruleLearned, lastList, nothingToUndo,
     weeklyRecap, recapReminder, cashNudge, cashAskCard, nudgeLater, alert,
     emailBatchCard, rowMenu, selfTransfer, voiceHeading, voiceTooLong, voiceEmpty,
-    photoSeen, notTransaction, notRupiah, receiptHeading, ewalletReceipt, paymentMethod, ewalletSkipped, mutasiAccount, mutasiAccountPicked,
+    photoSeen, notTransaction, notRupiah, receiptHeading, ewalletReceipt, ewalletEntry, paymentMethod, ewalletSkipped, mutasiAccount, mutasiAccountPicked,
     mutasiSummary, incomeType, incomeTypeDone, unreadableRow, skippedRow, INCOME_TYPES,
     balanceCard, summaryCard, summaryBadMonth, cashUsage, cashMatch, cashNoAccount, cashHeading, cashBigDiff, cashLater,
     cashAdjustmentNote, reviewEmpty, reviewHeader, reviewFlagged, reviewChecked, reviewCashAsk, withHeading,

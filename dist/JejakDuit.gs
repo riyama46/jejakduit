@@ -662,6 +662,10 @@ const FastPath = (() => {
   ];
   const NOT_EXPENSE = /\b(gaji|salary|terima|diterima|dapat|dapet|masuk|refund|transfer|tf|trf|tarik|withdraw|pindah|kirim ke|bonus|thr)\b/i;
   const ACCOUNT_SUFFIX = /\s+(?:(?:pakai|pake|pkai|via|lewat|dari)\s+)?(koperasi ssr|koperasi|cash|tunai|bca|bni|jago)$/i;
+  // "kopi 18rb gopay", "kopi 18rb pakai dana" (bare "dana" also means fund, so it needs the verb)
+  const EWALLET_SUFFIX = /\s+(?:(?:pakai|pake|pkai|via|lewat|bayar)\s+(gopay|shopee ?pay|ovo|dana)|(gopay|shopee ?pay|ovo))$/i;
+  const EWALLET_NAME = { gopay: 'GoPay', shopeepay: 'ShopeePay', ovo: 'OVO', dana: 'DANA' };
+  const TOP_UP = /\b(top ?up|isi|saldo)\b/i;
   const AMOUNT_SUFFIX = /\s+((?:rp\.?|idr)?\s*\d[\d.,]*\s*(?:rb|ribu|k|jt|juta)?)$/i;
 
   const PREFIX_AMOUNT = /^((?:rp\.?|idr)?\s*\d[\d.,]*\s*(?:rb|ribu|k|jt|juta)?)\s+(.+)$/i;
@@ -676,10 +680,16 @@ const FastPath = (() => {
     return hit ? hit[1] : null;
   }
 
+  /** 'gopay' -> 'GoPay'; '' when it is not a known e-wallet. */
+  const ewalletName = (s) => EWALLET_NAME[String(s || '').toLowerCase().replace(/ /g, '')] || '';
+
   function segment_(seg) {
     let s = seg.trim().replace(/\s+/g, ' ');
     let account = null;
-    const am = s.match(ACCOUNT_SUFFIX);
+    let ewallet = '';
+    const ew = !TOP_UP.test(s) && s.match(EWALLET_SUFFIX);
+    if (ew) { ewallet = ewalletName(ew[1] || ew[2]); s = s.slice(0, ew.index); }
+    const am = !ew && s.match(ACCOUNT_SUFFIX);
     if (am) { account = detectAccount(am[1]); s = s.slice(0, am.index); }
     let m = s.match(AMOUNT_SUFFIX);
     let desc = m && s.slice(0, m.index).trim();
@@ -693,7 +703,7 @@ const FastPath = (() => {
     if (!parsed || !/[a-z]/i.test(desc) || desc.split(' ').length > 5) return null;
     if (NOT_EXPENSE.test(desc)) return null;
     if (detectAccount(desc)) return null; // account in the middle: not simple
-    return { desc, amount: parsed.amount, suspicious: parsed.suspicious, account };
+    return Object.assign({ desc, amount: parsed.amount, suspicious: parsed.suspicious, account }, ewallet ? { ewallet } : {});
   }
 
   /**
@@ -728,7 +738,7 @@ const FastPath = (() => {
     return { items: items.slice(0, MAX_ITEMS), truncated: items.length > MAX_ITEMS };
   }
 
-  return { parse, detectAccount, mentionsNumber, MAX_ITEMS };
+  return { parse, detectAccount, mentionsNumber, ewalletName, MAX_ITEMS };
 })();
 
 // ===== src/Core/Health.js =====
@@ -1760,7 +1770,7 @@ const PhotoEntry = (() => {
       pid = deps.store.addPending({ kind: 'possible_duplicate', payload_json: JSON.stringify({ candidate: row, match_ids: s.matches.map((m) => m.id) }), created_at: D().iso(deps.now()) });
       card = MSG().possibleDuplicate(pid, row, s.matches, o);
     } else card = MSG().confirmCard(deps.store.appendTransactions([row]), o);
-    return { card: Object.assign({}, card, { text: heading + '\n' + card.text }), pid };
+    return { card: MSG().withHeading(heading, card), pid };
   }
 
   /** QuestionCard answers: ewallet_receipt, payment_method. */
@@ -1772,14 +1782,14 @@ const PhotoEntry = (() => {
     deps.tg.answerCallback(cb.callback_id, '');
     const skip = () => {
       if (p.update_id) deps.store.inboxFinish(p.update_id, 'skipped_ewallet', '');
-      deps.tg.edit(cb.chat_id, cb.message_id, MSG().ewalletSkipped());
+      deps.tg.edit(cb.chat_id, cb.message_id, MSG().ewalletSkipped(p.typed));
     };
     if (pending.kind === 'ewallet_receipt') {
       if (option === 0) { skip(); return true; }
       const options = PAY_ACCOUNTS.filter((a) => deps.store.context().accounts.indexOf(a) >= 0);
       const pid = deps.store.addPending({ kind: 'payment_method', payload_json: JSON.stringify(Object.assign({}, p, { options })), created_at: D().iso(deps.now()) });
       deps.store.setPendingMessage(pid, cb.message_id);
-      deps.tg.edit(cb.chat_id, cb.message_id, MSG().paymentMethod(pid, p.candidate.amount, options));
+      deps.tg.edit(cb.chat_id, cb.message_id, MSG().paymentMethod(pid, p.candidate.amount, options, p.typed));
       return true;
     }
     const picked = (p.options || [])[option];
@@ -1822,8 +1832,8 @@ const Review = (() => {
       }
       case 'self_transfer_target': case 'self_transfer_source':
         return c ? M.selfTransfer(p.id, c, pl.options || [], pl.side) : null;
-      case 'ewallet_receipt': return c ? M.withHeading(pl.heading, M.ewalletReceipt(p.id, 'e-wallet')) : null;
-      case 'payment_method': return c ? M.withHeading(pl.heading, M.paymentMethod(p.id, c.amount, pl.options || [])) : null;
+      case 'ewallet_receipt': return !c ? null : pl.typed ? M.ewalletEntry(p.id, pl.wallet, c.note, c.amount) : M.withHeading(pl.heading, M.ewalletReceipt(p.id, pl.wallet || 'e-wallet'));
+      case 'payment_method': return c ? M.withHeading(pl.heading, M.paymentMethod(p.id, c.amount, pl.options || [], pl.typed)) : null;
       case 'income_type': {
         const row = deps.store.getTransaction(pl.txn_id || p.txn_id);
         return row && row.status === 'ok' ? M.incomeType(p.id, row) : null;
@@ -2014,7 +2024,7 @@ const TextEntry = (() => {
     if (fp) {
       return {
         truncated: fp.truncated,
-        items: fp.items.map((i) => ({ desc: i.desc, amount: i.amount, account: i.account, type: 'expense', relativeDate: i.dateText ? D().relative(i.dateText, msgDate) : null, confidence: 1 })),
+        items: fp.items.map((i) => ({ desc: i.desc, amount: i.amount, account: i.account, ewallet: i.ewallet, type: 'expense', relativeDate: i.dateText ? D().relative(i.dateText, msgDate) : null, confidence: 1 })),
       };
     }
     if (!FP().mentionsNumber(msg.text)) return { items: [] }; // "halo", "ok": answer right away, no AI
@@ -2029,7 +2039,7 @@ const TextEntry = (() => {
     const items = (res.items || []).filter((i) => Number.isInteger(i.amount) && i.amount > 0).map((i) => ({
       desc: i.note || i.merchant || '', merchant: i.merchant || '', amount: i.amount, type: i.type, account: i.account,
       to_account: i.to_account, category_id: i.category_id, day: i.day, month: i.month, year: i.year, time: i.time || '',
-      dateText: i.date_text || '', confidence: 0.9,
+      dateText: i.date_text || '', ewallet: i.type === 'expense' ? FP().ewalletName(i.paid_with) : '', confidence: 0.9,
     }));
     // Relative dates are computed here, not by the AI. No date on any item -> look in the whole message.
     const dated = items.some((i) => i.dateText || (i.day && i.month));
@@ -2073,6 +2083,7 @@ const TextEntry = (() => {
     parsed.items.forEach((item) => {
       const c = buildCandidate_(item, msg, ctx, deps.now());
       if (c.question === 'date_unclear') { deps.tg.send(msg.chat_id, MSG().dateUnclear(c.desc)); return; }
+      if (item.ewallet) { askEwallet_(c.row, item.ewallet, msg, deps); return; }
       if (c.suspicious) { ask_('amount_suspicious', c.row, [], msg, deps, opts, parsed.items.length > 1); return; }
       const s = settle_(c.row, deps);
       if (s.kind === 'merge') deps.tg.send(msg.chat_id, LG().mergedCard(s, c.row, deps, opts));
@@ -2099,6 +2110,11 @@ const TextEntry = (() => {
       },
     });
     return Object.assign({}, deps, { tg });
+  }
+
+  /** Paid from an e-wallet whose top-up already counts as spending (DEC-007): same question as for receipts. */
+  function askEwallet_(row, wallet, msg, deps) {
+    LG().ask('ewallet_receipt', { candidate: row, wallet, typed: true, update_id: msg.update_id }, msg.chat_id, deps, (pid) => MSG().ewalletEntry(pid, wallet, row.note, row.amount));
   }
 
   function ask_(kind, row, matches, msg, deps, opts, named) {
@@ -2470,8 +2486,9 @@ const OpenAI = (() => {
             type: 'array',
             items: {
               type: 'object', additionalProperties: false,
-              required: ['amount', 'type', 'account', 'to_account', 'category_id', 'merchant', 'note', 'date_text', 'day', 'month', 'year', 'time'],
+              required: ['amount', 'type', 'account', 'to_account', 'category_id', 'merchant', 'note', 'date_text', 'day', 'month', 'year', 'time', 'paid_with'],
               properties: {
+                paid_with: { type: ['string', 'null'], enum: ['gopay', 'shopeepay', 'ovo', 'dana', null], description: 'E-wallet yang dipakai membayar. null kalau tidak disebut, atau kalau ini top up / isi saldo.' },
                 amount: { type: 'integer', description: 'Nominal rupiah, integer. "18rb" = 18000, "dua puluh ribu" = 20000.' },
                 type: { type: 'string', enum: ['expense', 'income', 'transfer'] },
                 account: acc, to_account: acc,
@@ -3174,14 +3191,20 @@ const Messages = (() => {
       keyboard: [[{ text: 'Oke, jangan dicatat', callback_data: `p|${pendingId}|0` }, { text: 'Bukan, catat', callback_data: `p|${pendingId}|1` }]],
     };
   }
+  /** The same question for a typed or spoken entry: "kopi 18rb gopay". */
+  function ewalletEntry(pendingId, wallet, what, amount) {
+    const F = fmt_();
+    const card = ewalletReceipt(pendingId, wallet);
+    return { text: `${F.esc(F.cap(what))} ${F.rupiah(amount)} dibayar pakai ${F.esc(wallet)} ya? Top up ${F.esc(wallet)} sudah dihitung pengeluaran, jadi ini nggak aku catat lagi biar nggak dobel.`, keyboard: card.keyboard };
+  }
   /** payment_method: options = account names (+ 'GoPay/ShopeePay'). */
-  function paymentMethod(pendingId, amount, options) {
+  function paymentMethod(pendingId, amount, options, typed) {
     const btns = options.map((o, i) => ({ text: o, callback_data: `p|${pendingId}|${i}` }));
     const kb = [];
     for (let i = 0; i < btns.length; i += 3) kb.push(btns.slice(i, i + 3));
-    return { text: `Struk ${fmt_().rupiah(amount)} ini bayarnya pakai apa?`, keyboard: kb };
+    return { text: `${typed ? '' : 'Struk '}${fmt_().rupiah(amount)} ini bayarnya pakai apa?`, keyboard: kb };
   }
-  const ewalletSkipped = () => ({ text: 'Oke, struk ini nggak aku catat (sudah terhitung dari top up).' });
+  const ewalletSkipped = (typed) => ({ text: typed ? 'Oke, nggak aku catat (sudah terhitung dari top up).' : 'Oke, struk ini nggak aku catat (sudah terhitung dari top up).' });
   function mutasiAccount(pendingId, options) {
     return { text: 'Ini mutasi rekening mana?', keyboard: [options.map((o, i) => ({ text: o, callback_data: `p|${pendingId}|${i}` }))] };
   }
@@ -3423,7 +3446,7 @@ const Messages = (() => {
     categoryGroups, categoryList, accountList, ruleLearned, lastList, nothingToUndo,
     weeklyRecap, recapReminder, cashNudge, cashAskCard, nudgeLater, alert,
     emailBatchCard, rowMenu, selfTransfer, voiceHeading, voiceTooLong, voiceEmpty,
-    photoSeen, notTransaction, notRupiah, receiptHeading, ewalletReceipt, paymentMethod, ewalletSkipped, mutasiAccount, mutasiAccountPicked,
+    photoSeen, notTransaction, notRupiah, receiptHeading, ewalletReceipt, ewalletEntry, paymentMethod, ewalletSkipped, mutasiAccount, mutasiAccountPicked,
     mutasiSummary, incomeType, incomeTypeDone, unreadableRow, skippedRow, INCOME_TYPES,
     balanceCard, summaryCard, summaryBadMonth, cashUsage, cashMatch, cashNoAccount, cashHeading, cashBigDiff, cashLater,
     cashAdjustmentNote, reviewEmpty, reviewHeader, reviewFlagged, reviewChecked, reviewCashAsk, withHeading,

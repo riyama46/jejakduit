@@ -171,6 +171,38 @@ describe('learning from typed corrections (beyond spec v1.0)', () => {
   });
 });
 
+describe('e-wallet in typed entries (beyond spec v1.0)', () => {
+  it('"kopi 18rb gopay" is asked, not double counted', () => {
+    const h = chat();
+    h.say('kopi 18rb gopay');
+    expect(h.tx).toHaveLength(0);
+    expect(h.sent[0].text).toBe('Kopi Rp18.000 dibayar pakai GoPay ya? Top up GoPay sudah dihitung pengeluaran, jadi ini nggak aku catat lagi biar nggak dobel.');
+    h.tap(101, 'Oke, jangan dicatat');
+    expect(h.shown[101].text).toBe('Oke, nggak aku catat (sudah terhitung dari top up).');
+    expect(h.tx).toHaveLength(0);
+  });
+  it('[Bukan, catat] asks the account and writes', () => {
+    const h = chat();
+    h.say('kopi 18rb pakai dana');
+    h.tap(101, 'Bukan, catat');
+    expect(h.shown[101].text).toBe('Rp18.000 ini bayarnya pakai apa?');
+    h.tap(101, 'Cash');
+    expect(h.tx[0]).toMatchObject({ account: 'Cash', amount: 18000, category_id: 'food' });
+    expect(h.shown[101].text).toBe('Dicatat: − Rp18.000 Kopi · Cash · Food');
+  });
+  it('AI path, and other items in the message are still recorded', () => {
+    const h = chat({ aiResult: { items: [item({ amount: 20000, paid_with: 'shopeepay' }), item({ amount: 5000, note: 'parkir', account: 'Cash' })] } });
+    h.say('bakso dua puluh ribu pakai shopeepay terus parkir lima ribu cash');
+    expect(h.tx.map((r) => r.note)).toEqual(['parkir']);
+    expect(h.sent[0].text).toMatch(/^Bakso Rp20\.000 dibayar pakai ShopeePay ya\?/);
+  });
+  it('a top up is still a normal expense', () => {
+    const h = chat({ aiResult: { items: [item({ amount: 50000, note: 'top up gopay', paid_with: null })] } });
+    h.say('top up gopay 50rb');
+    expect(h.tx[0]).toMatchObject({ amount: 50000, category_id: 'e-wallet-top-up' });
+  });
+});
+
 describe('quick and honest replies', () => {
   it('text without any number answers at once, without AI', () => {
     const h = chat();

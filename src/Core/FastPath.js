@@ -16,6 +16,10 @@ const FastPath = (() => {
   ];
   const NOT_EXPENSE = /\b(gaji|salary|terima|diterima|dapat|dapet|masuk|refund|transfer|tf|trf|tarik|withdraw|pindah|kirim ke|bonus|thr)\b/i;
   const ACCOUNT_SUFFIX = /\s+(?:(?:pakai|pake|pkai|via|lewat|dari)\s+)?(koperasi ssr|koperasi|cash|tunai|bca|bni|jago)$/i;
+  // "kopi 18rb gopay", "kopi 18rb pakai dana" (bare "dana" also means fund, so it needs the verb)
+  const EWALLET_SUFFIX = /\s+(?:(?:pakai|pake|pkai|via|lewat|bayar)\s+(gopay|shopee ?pay|ovo|dana)|(gopay|shopee ?pay|ovo))$/i;
+  const EWALLET_NAME = { gopay: 'GoPay', shopeepay: 'ShopeePay', ovo: 'OVO', dana: 'DANA' };
+  const TOP_UP = /\b(top ?up|isi|saldo)\b/i;
   const AMOUNT_SUFFIX = /\s+((?:rp\.?|idr)?\s*\d[\d.,]*\s*(?:rb|ribu|k|jt|juta)?)$/i;
 
   const PREFIX_AMOUNT = /^((?:rp\.?|idr)?\s*\d[\d.,]*\s*(?:rb|ribu|k|jt|juta)?)\s+(.+)$/i;
@@ -30,10 +34,16 @@ const FastPath = (() => {
     return hit ? hit[1] : null;
   }
 
+  /** 'gopay' -> 'GoPay'; '' when it is not a known e-wallet. */
+  const ewalletName = (s) => EWALLET_NAME[String(s || '').toLowerCase().replace(/ /g, '')] || '';
+
   function segment_(seg) {
     let s = seg.trim().replace(/\s+/g, ' ');
     let account = null;
-    const am = s.match(ACCOUNT_SUFFIX);
+    let ewallet = '';
+    const ew = !TOP_UP.test(s) && s.match(EWALLET_SUFFIX);
+    if (ew) { ewallet = ewalletName(ew[1] || ew[2]); s = s.slice(0, ew.index); }
+    const am = !ew && s.match(ACCOUNT_SUFFIX);
     if (am) { account = detectAccount(am[1]); s = s.slice(0, am.index); }
     let m = s.match(AMOUNT_SUFFIX);
     let desc = m && s.slice(0, m.index).trim();
@@ -47,7 +57,7 @@ const FastPath = (() => {
     if (!parsed || !/[a-z]/i.test(desc) || desc.split(' ').length > 5) return null;
     if (NOT_EXPENSE.test(desc)) return null;
     if (detectAccount(desc)) return null; // account in the middle: not simple
-    return { desc, amount: parsed.amount, suspicious: parsed.suspicious, account };
+    return Object.assign({ desc, amount: parsed.amount, suspicious: parsed.suspicious, account }, ewallet ? { ewallet } : {});
   }
 
   /**
@@ -82,7 +92,7 @@ const FastPath = (() => {
     return { items: items.slice(0, MAX_ITEMS), truncated: items.length > MAX_ITEMS };
   }
 
-  return { parse, detectAccount, mentionsNumber, MAX_ITEMS };
+  return { parse, detectAccount, mentionsNumber, ewalletName, MAX_ITEMS };
 })();
 
 if (typeof module !== 'undefined') module.exports = { FastPath };

@@ -26,8 +26,8 @@ const Review = (() => {
       }
       case 'self_transfer_target': case 'self_transfer_source':
         return c ? M.selfTransfer(p.id, c, pl.options || [], pl.side) : null;
-      case 'ewallet_receipt': return c ? M.withHeading(pl.heading, M.ewalletReceipt(p.id, 'e-wallet')) : null;
-      case 'payment_method': return c ? M.withHeading(pl.heading, M.paymentMethod(p.id, c.amount, pl.options || [])) : null;
+      case 'ewallet_receipt': return !c ? null : pl.typed ? M.ewalletEntry(p.id, pl.wallet, c.note, c.amount) : M.withHeading(pl.heading, M.ewalletReceipt(p.id, pl.wallet || 'e-wallet'));
+      case 'payment_method': return c ? M.withHeading(pl.heading, M.paymentMethod(p.id, c.amount, pl.options || [], pl.typed)) : null;
       case 'income_type': {
         const row = deps.store.getTransaction(pl.txn_id || p.txn_id);
         return row && row.status === 'ok' ? M.incomeType(p.id, row) : null;

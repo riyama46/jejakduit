@@ -105,7 +105,7 @@ const PhotoEntry = (() => {
       pid = deps.store.addPending({ kind: 'possible_duplicate', payload_json: JSON.stringify({ candidate: row, match_ids: s.matches.map((m) => m.id) }), created_at: D().iso(deps.now()) });
       card = MSG().possibleDuplicate(pid, row, s.matches, o);
     } else card = MSG().confirmCard(deps.store.appendTransactions([row]), o);
-    return { card: Object.assign({}, card, { text: heading + '\n' + card.text }), pid };
+    return { card: MSG().withHeading(heading, card), pid };
   }
 
   /** QuestionCard answers: ewallet_receipt, payment_method. */
@@ -117,14 +117,14 @@ const PhotoEntry = (() => {
     deps.tg.answerCallback(cb.callback_id, '');
     const skip = () => {
       if (p.update_id) deps.store.inboxFinish(p.update_id, 'skipped_ewallet', '');
-      deps.tg.edit(cb.chat_id, cb.message_id, MSG().ewalletSkipped());
+      deps.tg.edit(cb.chat_id, cb.message_id, MSG().ewalletSkipped(p.typed));
     };
     if (pending.kind === 'ewallet_receipt') {
       if (option === 0) { skip(); return true; }
       const options = PAY_ACCOUNTS.filter((a) => deps.store.context().accounts.indexOf(a) >= 0);
       const pid = deps.store.addPending({ kind: 'payment_method', payload_json: JSON.stringify(Object.assign({}, p, { options })), created_at: D().iso(deps.now()) });
       deps.store.setPendingMessage(pid, cb.message_id);
-      deps.tg.edit(cb.chat_id, cb.message_id, MSG().paymentMethod(pid, p.candidate.amount, options));
+      deps.tg.edit(cb.chat_id, cb.message_id, MSG().paymentMethod(pid, p.candidate.amount, options, p.typed));
       return true;
     }
     const picked = (p.options || [])[option];

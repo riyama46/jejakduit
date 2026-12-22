@@ -69,7 +69,7 @@ const TextEntry = (() => {
     if (fp) {
       return {
         truncated: fp.truncated,
-        items: fp.items.map((i) => ({ desc: i.desc, amount: i.amount, account: i.account, type: 'expense', relativeDate: i.dateText ? D().relative(i.dateText, msgDate) : null, confidence: 1 })),
+        items: fp.items.map((i) => ({ desc: i.desc, amount: i.amount, account: i.account, ewallet: i.ewallet, type: 'expense', relativeDate: i.dateText ? D().relative(i.dateText, msgDate) : null, confidence: 1 })),
       };
     }
     if (!FP().mentionsNumber(msg.text)) return { items: [] }; // "halo", "ok": answer right away, no AI
@@ -84,7 +84,7 @@ const TextEntry = (() => {
     const items = (res.items || []).filter((i) => Number.isInteger(i.amount) && i.amount > 0).map((i) => ({
       desc: i.note || i.merchant || '', merchant: i.merchant || '', amount: i.amount, type: i.type, account: i.account,
       to_account: i.to_account, category_id: i.category_id, day: i.day, month: i.month, year: i.year, time: i.time || '',
-      dateText: i.date_text || '', confidence: 0.9,
+      dateText: i.date_text || '', ewallet: i.type === 'expense' ? FP().ewalletName(i.paid_with) : '', confidence: 0.9,
     }));
     // Relative dates are computed here, not by the AI. No date on any item -> look in the whole message.
     const dated = items.some((i) => i.dateText || (i.day && i.month));
@@ -128,6 +128,7 @@ const TextEntry = (() => {
     parsed.items.forEach((item) => {
       const c = buildCandidate_(item, msg, ctx, deps.now());
       if (c.question === 'date_unclear') { deps.tg.send(msg.chat_id, MSG().dateUnclear(c.desc)); return; }
+      if (item.ewallet) { askEwallet_(c.row, item.ewallet, msg, deps); return; }
       if (c.suspicious) { ask_('amount_suspicious', c.row, [], msg, deps, opts, parsed.items.length > 1); return; }
       const s = settle_(c.row, deps);
       if (s.kind === 'merge') deps.tg.send(msg.chat_id, LG().mergedCard(s, c.row, deps, opts));
@@ -154,6 +155,11 @@ const TextEntry = (() => {
       },
     });
     return Object.assign({}, deps, { tg });
+  }
+
+  /** Paid from an e-wallet whose top-up already counts as spending (DEC-007): same question as for receipts. */
+  function askEwallet_(row, wallet, msg, deps) {
+    LG().ask('ewallet_receipt', { candidate: row, wallet, typed: true, update_id: msg.update_id }, msg.chat_id, deps, (pid) => MSG().ewalletEntry(pid, wallet, row.note, row.amount));
   }
 
   function ask_(kind, row, matches, msg, deps, opts, named) {

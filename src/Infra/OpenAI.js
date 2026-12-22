@@ -19,8 +19,9 @@ const OpenAI = (() => {
             type: 'array',
             items: {
               type: 'object', additionalProperties: false,
-              required: ['amount', 'type', 'account', 'to_account', 'category_id', 'merchant', 'note', 'date_text', 'day', 'month', 'year', 'time'],
+              required: ['amount', 'type', 'account', 'to_account', 'category_id', 'merchant', 'note', 'date_text', 'day', 'month', 'year', 'time', 'paid_with'],
               properties: {
+                paid_with: { type: ['string', 'null'], enum: ['gopay', 'shopeepay', 'ovo', 'dana', null], description: 'E-wallet yang dipakai membayar. null kalau tidak disebut, atau kalau ini top up / isi saldo.' },
                 amount: { type: 'integer', description: 'Nominal rupiah, integer. "18rb" = 18000, "dua puluh ribu" = 20000.' },
                 type: { type: 'string', enum: ['expense', 'income', 'transfer'] },
                 account: acc, to_account: acc,
