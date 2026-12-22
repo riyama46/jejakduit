@@ -18,3 +18,18 @@ Spec decisions DEC-001…DEC-008 live in docs/specs/TECH_SPEC.md §2. Build-time
 - **B-014 doPost answers with HtmlService once the webhook key matches.** ContentService replies with a 302 to googleusercontent.com, which Telegram counts as a failure and redelivers (DEC-002). Because an HtmlService page can call global functions as the deploying user, requests without the key still get ContentService. Still to confirm on the live bot with JejakDuit > Cek koneksi; update_id dedup stays as the safety net.
 - **B-015 Setup runs from a dialog in the Sheet** (menu JejakDuit). It saves the two secrets to Script Properties, checks them and the web app access, then runs `setup()`. Saved values are never sent back to the dialog.
 - **B-016 owner_name_patterns is detected** from the greeting in bank mails, plus the BCA-masked form (`BUDX CONXXX`). A value already in State is never overwritten.
+
+Chat experience (2026-12-22), numbered UX so they do not clash with parallel work:
+
+- **UX-1 Dates per item.** A date phrase counts for its own item and the ones after it; at the very end of the message it counts for all. On the AI path the model only copies the phrase (`date_text`); DateWib computes the date. An unreadable phrase asks, never "today".
+- **UX-2 Lists use [Ubah #n]** (/last, cards with more than 3 items, mutasi). /last used to offer only Undo per row (APP_FLOW); Undo is now one tap further, next to Kategori and Akun.
+- **UX-3 [Bukan, catat baru] on a merged card** for a second purchase of the same amount on the same day. Its Pending (`merge_check`) is created already resolved, because the merge stands unless Pal says otherwise; same for `edit_undo` and `edit_target`.
+- **UX-4 possible_duplicate buttons** carry the position in `match_ids`; 99 = new transaction, 98 = cancel.
+- **UX-5 /cash without a number** opens a `cash_check`, because tapping a command in Telegram's menu sends it at once.
+
+Additions beyond spec v1.0, each in its own commit:
+
+- **UX-6 Rules are learned from typed and spoken entries too** (from the note, when there is no merchant).
+- **UX-7 Typed entries paid with GoPay/ShopeePay/OVO/DANA are asked first**, like receipts (DEC-007).
+- **UX-8 Plain words** saldo, undo/batal, rekap, bantuan, cek cash = the command, only as the whole message.
+- **UX-9 Plain-language chat (Flows/Assistant, Core/Ask).** One AI call per message returns items, edits, queries and a reply. Every figure in an answer is computed from the Sheet; a chat reply that contains a figure is dropped. Edits show before/after with [Balikin seperti semula]. The prompt now includes the last 8 transactions (date, amount, account, category, note) so "yang tadi" can be resolved; balances are never sent. The last question is kept for 30 minutes in CacheService for follow-ups.

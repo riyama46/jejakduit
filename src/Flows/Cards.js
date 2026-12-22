@@ -34,14 +34,14 @@ const Cards = (() => {
     if (!data.length || ['x', 'cg', 'cs', 'as'].some(has)) return '';
     if (has('rv')) return 'r';
     if (has('m')) return has('m')[2] || 'e';
-    if (has('p')) return has('c') || has('a') ? 'd' : '';
+    if (has('p')) return !(has('c') || has('a')) ? '' : has('p')[2] === '1' ? 'c' : 'd'; // option 1 = [Balikin seperti semula] on an edited card
     return 'c';
   }
 
   /** Lines above the rows (voice transcript, receipt or mutasi summary), so an edit does not lose them. */
   function headingOf_(text) {
     const lines = String(text || '').split('\n');
-    const i = lines.findIndex((l) => /^(Dicatat|Dibatalkan|Sudah ada|\d+ transaksi |\d+\. |[−+⇄] )/.test(l));
+    const i = lines.findIndex((l) => /^(Dicatat|Diubah|Dibatalkan|Sudah ada|\d+ transaksi |\d+\. |[−+⇄] )/.test(l));
     return i > 0 ? lines.slice(0, i).join('\n') : '';
   }
 

@@ -12,6 +12,7 @@ const TextEntry = (() => {
   const DD = () => (typeof Dedup !== 'undefined' ? Dedup : require('../Core/Dedup.js').Dedup);
   const LG = () => (typeof Ledger !== 'undefined' ? Ledger : require('./Ledger.js').Ledger);
   const MSG = () => (typeof Messages !== 'undefined' ? Messages : require('../Messages.js').Messages);
+  const AS = () => (typeof Assistant !== 'undefined' ? Assistant : require('./Assistant.js').Assistant);
   const CC = () => (typeof CashCheck !== 'undefined' ? CashCheck : require('./CashCheck.js').CashCheck);
 
   const TYPES = ['expense', 'income', 'transfer'];
@@ -63,6 +64,7 @@ const TextEntry = (() => {
 
   const settle_ = (row, deps) => LG().settle(row, deps);
 
+  /** @return {{items, truncated}|{quota}|{items, edits, queries, reply, recent}} the last form when the AI read it */
   function itemsFromText_(msg, ctx, deps) {
     const msgDate = D().fromUnix(msg.date);
     const fp = FP().parse(msg.text);
@@ -72,11 +74,12 @@ const TextEntry = (() => {
         items: fp.items.map((i) => ({ desc: i.desc, amount: i.amount, account: i.account, ewallet: i.ewallet, type: 'expense', relativeDate: i.dateText ? D().relative(i.dateText, msgDate) : null, confidence: 1 })),
       };
     }
-    if (!FP().mentionsNumber(msg.text)) return { items: [] }; // "halo", "ok": answer right away, no AI
     const monthKey = 'llm_calls_' + D().ymd(deps.now()).slice(0, 7);
     if (Number(ctx.state[monthKey] || 0) >= Number(ctx.state.llm_monthly_cap || 1500)) return { quota: true };
     deps.tg.typing(msg.chat_id);
+    const recent = AS().recent(msg, deps);
     const res = deps.ai.parseText(msg.text, {
+      recent: AS().describe(recent, msg), lastAsk: deps.store.recallAsk(),
       today: D().ymd(msgDate), now: D().iso(msgDate), accounts: ctx.accounts, defaultAccount: ctx.state.default_account || 'BCA',
       categories: ctx.categories, rules: ctx.rules,
     });
@@ -94,7 +97,7 @@ const TextEntry = (() => {
       else if (!dated) i.relativeDate = D().relative(msg.text, msgDate);
     });
     const max = FP().MAX_ITEMS;
-    return { items: items.slice(0, max), truncated: items.length > max };
+    return { items: items.slice(0, max), truncated: items.length > max, edits: res.edits, queries: res.queries, reply: res.reply, recent };
   }
 
   /**
@@ -103,12 +106,13 @@ const TextEntry = (() => {
    */
   function handle(msg, deps0) {
     // Step 3: a bare number answers an open cash_check Pending (flow CashCheck). Typed text only.
-    if (!msg.source) {
+    if (!msg.source && !(msg.reply_ids || []).length) {
       const cash = CC().textAnswer(msg, deps0);
       if (cash) return cash;
     }
     const deps = withHeading_(msg, deps0);
     const only = CC().parseCount(msg.text);
+    if (only && AS().replyAmount(only, msg, deps.store.context(), deps, cardOpts_(deps.store.context(), D().ymd(D().fromUnix(msg.date))))) return { status: 'done' };
     if (only) { deps.tg.send(msg.chat_id, MSG().amountOnly(only)); return { status: 'done' }; }
     const ctx = deps.store.context();
     const today = D().ymd(D().fromUnix(msg.date));
@@ -122,7 +126,6 @@ const TextEntry = (() => {
       return { status: 'error', error: e.message };
     }
     if (parsed.quota) { deps.tg.send(msg.chat_id, MSG().quotaReached()); return { status: 'done' }; }
-    if (!parsed.items.length) { deps.tg.send(msg.chat_id, MSG().noAmount()); return { status: 'done' }; }
 
     const toWrite = [];
     parsed.items.forEach((item) => {
@@ -140,6 +143,8 @@ const TextEntry = (() => {
       deps.tg.send(msg.chat_id, MSG().confirmCard(written, opts));
     }
     if (parsed.truncated) deps.tg.send(msg.chat_id, MSG().tooManyItems(FP().MAX_ITEMS));
+    const did = AS().handle(parsed, parsed.recent || [], msg, ctx, deps, opts);
+    if (!did && !parsed.items.length) deps.tg.send(msg.chat_id, MSG().chatReply(parsed.reply) || MSG().noAmount());
     return { status: 'done' };
   }
 

@@ -4,6 +4,9 @@ Versioning: MAJOR = direction, positioning, information architecture or breaking
 
 ## [Unreleased]
 ### Added
+- Ngobrol bebas: koreksi ("yang tadi harusnya 25rb", balas kartu dengan angka), hapus, dan tanya ("minggu ini habis berapa buat makan?", lanjut "kalau bulan lalu?"). Angka selalu dari Sheet.
+- Belajar kategori dari koreksi entri ketikan dan suara; "kopi 18rb gopay" ditanya dulu; "saldo", "undo", "rekap" jalan tanpa garis miring.
+- [Ubah #n] di /last, kartu > 3 item dan mutasi; [Bukan, catat baru] di kartu yang digabung; screenshot yang dikirim sebagai file dibaca seperti foto.
 - Repo scaffold (clasp, vitest), specs v1.0.0 in docs/specs/.
 - Core modules with tests: Amount, DateWib, Merchant, Categorize, Dedup, EmailParse, FastPath.
 - Flow TextEntry (fast path + OpenAI structured outputs, Dedup, amount_suspicious / possible_duplicate QuestionCards), Commands /start /help.

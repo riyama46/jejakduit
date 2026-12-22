@@ -16,6 +16,7 @@ function makeDeps({ errorLog = [], rows = [], rules = [], state = {}, aiResult =
   const aiCalls = [];
   const voided = {};
   const cards = {};
+  let lastAsk = null;
   const store = {
     context: () => ({
       categories, rules, accounts: ['Cash', 'BCA', 'BNI', 'Jago', 'Koperasi SSR', 'Investment'],
@@ -42,6 +43,8 @@ function makeDeps({ errorLog = [], rows = [], rules = [], state = {}, aiResult =
     upsertRule: (r) => { const i = rules.findIndex((x) => x.pattern === r.pattern); if (i >= 0) Object.assign(rules[i], r); else rules.push(Object.assign({}, r)); },
     markVoided: (id) => { voided[id] = true; },
     canRestore: (id) => !!voided[id],
+    rememberAsk: (q) => { lastAsk = q; },
+    recallAsk: () => lastAsk,
     rememberCard: (mid, ids) => { cards[mid] = ids; },
     cardIds: (mid) => cards[mid] || null,
   };

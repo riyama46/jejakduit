@@ -16,6 +16,7 @@ const Router = (() => {
   const NC = () => (typeof NudgeCash !== 'undefined' ? NudgeCash : require('./Flows/NudgeCash.js').NudgeCash);
   const MUT = () => (typeof Mutasi !== 'undefined' ? Mutasi : require('./Flows/Mutasi.js').Mutasi);
   const CC = () => (typeof CashCheck !== 'undefined' ? CashCheck : require('./Flows/CashCheck.js').CashCheck);
+  const AS = () => (typeof Assistant !== 'undefined' ? Assistant : require('./Flows/Assistant.js').Assistant);
   const RV = () => (typeof Review !== 'undefined' ? Review : require('./Flows/Review.js').Review);
   const D = () => (typeof DateWib !== 'undefined' ? DateWib : require('./Core/DateWib.js').DateWib);
 
@@ -28,6 +29,12 @@ const Router = (() => {
   function photoOf_(m) {
     if (m && m.photo && m.photo.length) return m.photo[m.photo.length - 1];
     return m && m.document && /^image\//.test(m.document.mime_type || '') ? m.document : null;
+  }
+
+  /** Rows on the bot card Pal replied to, if any. */
+  function replyIds_(m) {
+    const kb = m.reply_to_message && m.reply_to_message.reply_markup;
+    return kb ? CARDS().idsFromKeyboard(kb.inline_keyboard) : [];
   }
 
   function route(update, deps) {
@@ -52,7 +59,7 @@ const Router = (() => {
       else if (kind === 'edited') { deps.tg.send(chatId, MSG().editIgnored()); status = 'ignored'; }
       else if (kind === 'other') { deps.tg.send(chatId, MSG().unsupported()); status = 'ignored'; }
       else {
-        const msg = { update_id: update.update_id, chat_id: chatId, message_id: m.message_id, date: m.date, text: m.text || '', caption: m.caption || '' };
+        const msg = { update_id: update.update_id, chat_id: chatId, message_id: m.message_id, date: m.date, text: m.text || '', caption: m.caption || '', reply_ids: replyIds_(m) };
         let r;
         if (kind === 'voice') r = VE().handle(Object.assign(msg, { voice: m.voice }), deps);
         else if (kind === 'photo') r = PE().handle(Object.assign(msg, { photo: photoOf_(m) }), deps);
@@ -76,7 +83,7 @@ const Router = (() => {
   }
 
   /** Flows that answer QuestionCards (Pending), each returns false for kinds it does not own. */
-  function answerers_() { return [TE(), ST(), PE(), MUT(), NC(), CC()]; }
+  function answerers_() { return [AS(), TE(), ST(), PE(), MUT(), NC(), CC()]; }
 
   function callback_(cq, deps) {
     const parts = String(cq.data || '').split('|');

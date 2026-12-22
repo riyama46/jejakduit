@@ -66,7 +66,7 @@ const Messages = (() => {
   function confirmCard(rows, opts, note) {
     const lines = rows.map((r) => cardLine_(r, opts));
     const n = rows.length > 3 ? (i) => `${i + 1}. ` : () => ''; // numbers match [Ubah #n]
-    let text = `Dicatat ${rows.length} transaksi:\n${lines.map((l, i) => n(i) + l).join('\n')}`;
+    let text = `${rows.every(isVoid_) ? 'Dibatalkan' : 'Dicatat'} ${rows.length} transaksi:\n${lines.map((l, i) => n(i) + l).join('\n')}`;
     if (rows.length === 1) text = isVoid_(rows[0]) ? `Dibatalkan: <s>${line(rows[0], opts)}</s>` : `Dicatat: ${lines[0]}`;
     if (rows.length === 1 && !isVoid_(rows[0]) && rows[0].flag === 'others_uncat' && !note) text += '\nAku belum tahu ini kategori apa.';
     if (note) text += `\n${note}`;
@@ -288,7 +288,8 @@ const Messages = (() => {
   const help = () => ({
     text: 'Ketik aja seperti chat:\n• kopi 18rb\n• parkir 5rb, makan siang 30rb bni\n• kemarin bensin 50rb cash\n' +
       'Kirim foto struk atau screenshot mutasi, atau voice note.\nTransaksi myBCA masuk sendiri dari email.\n' +
-      'Salah catat? Tap tombol di kartunya, atau /last untuk yang sebelumnya. Perintah lain ada di tombol Menu.',
+      'Salah catat? Bilang aja "yang tadi harusnya 25rb" atau tap tombol di kartunya.\n' +
+      'Mau tahu sesuatu? Tanya aja: "minggu ini habis berapa buat makan?"',
   });
   /** /start = /help + setup status line. checks = [{label, ok, fix}] */
   function start(checks) {
@@ -308,7 +309,7 @@ const Messages = (() => {
   const editIgnored = () => ({ text: 'Edit pesan nggak aku proses. Pakai Undo lalu kirim ulang.' });
   const sheetBusy = () => ({ text: 'Sheet lagi sibuk, aku coba sekali lagi gagal. Kirim ulang ya.' });
   const tooManyItems = (n) => ({ text: `Aku catat ${n} item pertama aja. Sisanya kirim di pesan terpisah ya.` });
-  const dateUnclear = (desc) => ({ text: `Tanggal untuk "${fmt_().esc(desc)}" nggak jelas, jadi belum aku catat. Kirim ulang dengan tanggalnya, misal "tgl 5 Des".` });
+  const dateUnclear = (desc, edit) => ({ text: `Tanggal untuk "${fmt_().esc(desc)}" nggak jelas, jadi belum aku ${edit ? 'ubah' : 'catat'}. Kirim ulang dengan tanggalnya, misal "tgl 5 Des".` });
   const unknownCommand = () => ({ text: 'Perintah itu nggak ada. Coba /help.' });
   const buttonExpired = () => 'Tombol ini sudah nggak berlaku.';
   const alreadyProcessed = () => 'Sudah diproses';
@@ -423,6 +424,69 @@ const Messages = (() => {
   const cashLater = () => ({ text: 'Oke, catat dulu yang lupa, nanti kirim /cash lagi.' });
   const cashAdjustmentNote = () => 'Cash count adjustment';
 
+  // ---- Assistant: corrections and questions in plain language ----
+  /** After a correction: new line, old line struck, one tap to put it back. */
+  function editedCard(before, after, pendingId, opts, note) {
+    const kb = [after.type === 'transfer' ? [] : [{ text: 'Ganti kategori', callback_data: `c|${after.id}` }]];
+    kb[0].push({ text: 'Ganti akun', callback_data: `a|${after.id}` });
+    kb.push([{ text: 'Balikin seperti semula', callback_data: `p|${pendingId}|1` }]);
+    return { text: `Diubah: ${line(after, opts)}\n<s>${line(before, opts)}</s>${note ? `\n${note}` : ''}`, keyboard: kb };
+  }
+  const editNothing = (row, opts) => ({ text: `Itu sudah sesuai, nggak ada yang aku ubah:\n${line(row, opts)}` });
+  const editSmall = (amount) => ({ text: `${fmt_().rupiah(amount)} kecil banget, jadi belum aku ubah. Kalau maksudnya ${fmt_().rupiah(amount * 1000)}, bilang "jadi ${amount}rb".` });
+  const editCancelled = () => ({ text: 'Oke, nggak ada yang diubah.' });
+  /** Which row did Pal mean? One row per button. */
+  function editTarget(pendingId, rows, opts) {
+    const F = fmt_();
+    const kb = rows.map((r, i) => [{
+      text: `${F.cap(r.note || r.merchant || (r.type === 'transfer' ? 'Pindah' : ''))} ${F.rupiah(r.amount)}, ${F.dateShort(r.txn_date, opts.today)}`.trim().slice(0, 40),
+      callback_data: `p|${pendingId}|${i}`,
+    }]);
+    kb.push([{ text: 'Batal', callback_data: `p|${pendingId}|${rows.length}` }]);
+    return { text: 'Yang mana maksudnya?', keyboard: kb };
+  }
+  const askUnclear = () => ({ text: 'Aku belum nangkep pertanyaannya. Contoh: "bulan ini habis berapa buat makan?" atau "saldo BCA berapa?"' });
+  /** Small talk from the AI. Anything that looks like a figure is dropped: numbers only come from the Sheet. */
+  function chatReply(text) {
+    const s = String(text || '').trim().slice(0, 300);
+    return s && !/\d{2,}|\d\s*(rb|ribu|jt|juta|k)\b|\brp/i.test(s) ? { text: fmt_().esc(s) } : null;
+  }
+  const PERIOD = {
+    today: 'hari ini', yesterday: 'kemarin', this_week: 'minggu ini', last_week: 'minggu lalu', this_month: 'bulan ini', last_month: 'bulan lalu',
+    this_year: 'tahun ini', last_7_days: '7 hari terakhir', last_30_days: '30 hari terakhir', all: 'sejak awal catatan',
+  };
+  /** "minggu ini (7–11 Des)"; a custom range is just its dates. */
+  function periodLabel_(r) {
+    const dates = r.period === 'all' ? '' : r.from === r.to ? fmt_().dayMonth(r.from, r.to) : weekRange_(r.from, r.to);
+    if (r.period === 'custom') return dates;
+    return PERIOD[r.period] + (r.from === r.to || !dates ? '' : ` (${dates})`);
+  }
+  const balanceOne = (a) => (a ? { text: `Saldo ${fmt_().esc(a.account)} sekarang ${signed_(Math.round(Number(a.balance) || 0))}.` } : askUnclear());
+  /** q = Ask.normalize(), res = Ask.run(). */
+  function askAnswer(q, res, opts, maxRows) {
+    const F = fmt_();
+    const about = q.category_ids.map((id) => opts.categoryName(id)).concat(q.search ? [`"${q.search}"`] : [], q.account ? [`dari ${q.account}`] : []).join(', ');
+    const kind = q.metric === 'spent' ? 'Pengeluaran' : q.metric === 'earned' ? 'Pemasukan' : 'Transaksi';
+    const subject = F.esc(about ? `${kind} ${about}` : kind);
+    const when = periodLabel_(q.range);
+    const lines = [];
+    if (!res.count) lines.push(`${subject} ${when}: belum ada catatan.`);
+    else if (q.metric === 'list') lines.push(`${subject} ${when}: ada ${res.count}.`);
+    else lines.push(`${subject} ${when}: ${F.rupiah(res.total)} dari ${res.count} transaksi.`);
+    if (q.compare && q.metric !== 'list') {
+      const d = res.total - res.compareTotal;
+      const diff = d === 0 ? 'sama persis' : `sekarang ${F.rupiah(d)} lebih ${d > 0 ? 'banyak' : 'sedikit'}`;
+      lines.push(`${F.cap(periodLabel_(q.compare))}: ${F.rupiah(res.compareTotal)}, ${diff}.`);
+    }
+    if (q.metric === 'list' && res.count) return withHeading(lines.join('\n'), lastList(res.rows.slice(0, maxRows), opts));
+    if (res.byCategory.length > 1) res.byCategory.slice(0, 5).forEach((c) => lines.push(`• ${F.esc(opts.categoryName(c.category_id))} ${F.rupiah(c.amount)}`));
+    else if (res.count > 1) {
+      lines.push('Terbesar:');
+      res.rows.slice().sort((a, b) => b.amount - a.amount).slice(0, 3).forEach((r) => lines.push(line(r, opts)));
+    }
+    return { text: lines.join('\n') };
+  }
+
   /** /review */
   const reviewEmpty = () => ({ text: 'Nggak ada yang perlu dicek. Aman.' });
   /** total items, shown cards limit, unparsed = [{bank, subject, at}], today */
@@ -469,6 +533,7 @@ const Messages = (() => {
   };
 
   return {
+    editedCard, editNothing, editSmall, editCancelled, editTarget, askUnclear, chatReply, balanceOne, askAnswer,
     DUP_NEW, DUP_CANCEL, mutasiRows, amountOnly, unsupported, failed, tapFailed, cashSmall,
     line, confirmCard, mergedCard, amountSuspicious, possibleDuplicate, help, start, noAmount, llmFailed, quotaReached,
     editIgnored, sheetBusy, tooManyItems, dateUnclear, unknownCommand, buttonExpired, alreadyProcessed, notYet, cancelled, setupChecks,

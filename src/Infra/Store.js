@@ -112,11 +112,14 @@ const Store = (() => {
   const cache_ = () => CacheService.getScriptCache();
   function markVoided(id) { cache_().put('void_' + id, '1', 600); }
   function canRestore(id) { return !!cache_().get('void_' + id); }
+  /** Last question in plain language (30 min), so "kalau bulan lalu?" makes sense. */
+  function rememberAsk(q) { cache_().put('last_ask', JSON.stringify(q), 1800); }
+  function recallAsk() { try { return JSON.parse(cache_().get('last_ask') || 'null'); } catch (e) { return null; } }
   function rememberCard(mid, ids) { cache_().put('card_' + mid, ids.join(','), 21600); }
   function cardIds(mid) { const v = cache_().get('card_' + mid); return v ? v.split(',') : null; }
 
   return {
-    upsertRule, markVoided, canRestore, rememberCard, cardIds,
+    rememberAsk, recallAsk, upsertRule, markVoided, canRestore, rememberCard, cardIds,
     context, setState, bumpCounter, transactionsSince, getTransaction, appendTransactions, updateTransaction,
     addPending, getPending, pendingByKind, openPending, expirePending, errorsSince, balances, unparsedEmails, setPendingMessage, resolvePending, logError, inboxSeen, inboxStart, inboxFinish,
   };

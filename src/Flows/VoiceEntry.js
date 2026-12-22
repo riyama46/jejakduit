@@ -32,7 +32,7 @@ const VoiceEntry = (() => {
     if (!transcript) { deps.tg.send(msg.chat_id, MSG().voiceEmpty()); return { status: 'done' }; }
     return TE().handle({
       update_id: msg.update_id, chat_id: msg.chat_id, message_id: msg.message_id, date: msg.date,
-      text: transcript, source: 'voice', file_id: v.file_id, heading: MSG().voiceHeading(transcript).text,
+      reply_ids: msg.reply_ids, text: transcript, source: 'voice', file_id: v.file_id, heading: MSG().voiceHeading(transcript).text,
     }, deps);
   }
 

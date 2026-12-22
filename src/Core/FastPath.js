@@ -15,6 +15,8 @@ const FastPath = (() => {
     [/\bjago\b/i, 'Jago'],
   ];
   const NOT_EXPENSE = /\b(gaji|salary|terima|diterima|dapat|dapet|masuk|refund|transfer|tf|trf|tarik|withdraw|pindah|kirim ke|bonus|thr)\b/i;
+  // Corrections and questions are never a new entry: "yang tadi harusnya 25rb", "makan berapa 7 hari".
+  const NOT_ENTRY = /\?|\b(harus|harusnya|seharusnya|mestinya|salah|ralat|koreksi|ganti|ubah|jadi|jadiin|bukan|bukannya|hapus|batal\w*|yang|yg|berapa|total|cek|lihat|tampilin)\b/i;
   const ACCOUNT_SUFFIX = /\s+(?:(?:pakai|pake|pkai|via|lewat|dari)\s+)?(koperasi ssr|koperasi|cash|tunai|bca|bni|jago)$/i;
   // "kopi 18rb gopay", "kopi 18rb pakai dana" (bare "dana" also means fund, so it needs the verb)
   const EWALLET_SUFFIX = /\s+(?:(?:pakai|pake|pkai|via|lewat|bayar)\s+(gopay|shopee ?pay|ovo|dana)|(gopay|shopee ?pay|ovo))$/i;
@@ -23,11 +25,6 @@ const FastPath = (() => {
   const AMOUNT_SUFFIX = /\s+((?:rp\.?|idr)?\s*\d[\d.,]*\s*(?:rb|ribu|k|jt|juta)?)$/i;
 
   const PREFIX_AMOUNT = /^((?:rp\.?|idr)?\s*\d[\d.,]*\s*(?:rb|ribu|k|jt|juta)?)\s+(.+)$/i;
-  const NUMBER_WORD = /\d|ribu|rebu|juta|ratus|puluh|belas|perak|goceng|seceng|ceceng|noceng|cepe|gope|ceban|noban|goban|gocap|jigo|pego|\b(satu|dua|tiga|empat|lima|enam|tujuh|delapan|sembilan|sebelas)\b/i;
-
-  /** False when the text has no number in digits or words: no amount to find, so no AI call needed. */
-  function mentionsNumber(text) { return NUMBER_WORD.test(String(text || '')); }
-
   /** Account name mentioned anywhere in the text, or null. */
   function detectAccount(text) {
     const hit = ACCOUNTS.find(([re]) => re.test(String(text || '')));
@@ -68,7 +65,7 @@ const FastPath = (() => {
    */
   function parse(text) {
     const t = String(text || '').trim();
-    if (!t || t.length > 1000) return null;
+    if (!t || t.length > 1000 || NOT_ENTRY.test(t)) return null;
     const segs = t.split(/,(?!\d)|;|\n|\s+(?:dan|sama|&)\s+/i).map((x) => x.trim()).filter(Boolean);
     if (!segs.length) return null;
     const items = [];
@@ -92,7 +89,7 @@ const FastPath = (() => {
     return { items: items.slice(0, MAX_ITEMS), truncated: items.length > MAX_ITEMS };
   }
 
-  return { parse, detectAccount, mentionsNumber, ewalletName, MAX_ITEMS };
+  return { parse, detectAccount, ewalletName, MAX_ITEMS };
 })();
 
 if (typeof module !== 'undefined') module.exports = { FastPath };

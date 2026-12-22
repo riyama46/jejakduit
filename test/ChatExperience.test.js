@@ -221,12 +221,6 @@ describe('commands as plain words (beyond spec v1.0)', () => {
 });
 
 describe('quick and honest replies', () => {
-  it('text without any number answers at once, without AI', () => {
-    const h = chat();
-    h.say('halo');
-    expect(h.sent[0].text).toMatch(/^Aku nggak nemu nominal/);
-    expect(h.aiCalls).toHaveLength(0);
-  });
   it('only an amount: asks what it was for', () => {
     const h = chat();
     h.say('50rb');

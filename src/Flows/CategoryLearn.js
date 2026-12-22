@@ -14,6 +14,18 @@ const CategoryLearn = (() => {
     return c.active && (c.type === 'both' || c.type === (type === 'income' ? 'income' : 'expense'));
   }
 
+  /**
+   * Remember the category for next time. Typed and spoken entries have no merchant: learn from the words
+   * Pal used ("kopi tuku"). @return {string} the line to show, '' when there is nothing to learn from
+   */
+  function learn(row, cat, deps) {
+    const name = row.merchant || (['text', 'voice'].indexOf(row.source) >= 0 ? FM().cap(row.note) : '');
+    const pattern = name && MER().normalize(name);
+    if (!pattern) return '';
+    deps.store.upsertRule({ pattern, match: 'exact', category_id: cat.id, nature: row.nature || '', source: 'correction', now: D().iso(deps.now()) });
+    return MSG().ruleLearned(name, cat.name);
+  }
+
   /** parts = callback_data split by '|'. @return {boolean} handled */
   function handle(parts, cb, deps) {
     const [op, id, arg] = parts;
@@ -36,16 +48,7 @@ const CategoryLearn = (() => {
       const patch = { category_id: cat.id, flag: row.flag === 'others_uncat' ? '' : row.flag };
       if (!row.nature && cat.default_nature) patch.nature = cat.default_nature;
       deps.store.updateTransaction(id, patch);
-      let note = '';
-      // Typed and spoken entries have no merchant: learn from the words Pal used ("kopi tuku").
-      const name = row.merchant || (['text', 'voice'].indexOf(row.source) >= 0 ? FM().cap(row.note) : '');
-      if (name) {
-        const pattern = MER().normalize(name);
-        if (pattern) {
-          deps.store.upsertRule({ pattern, match: 'exact', category_id: cat.id, nature: patch.nature || row.nature || '', source: 'correction', now: D().iso(deps.now()) });
-          note = MSG().ruleLearned(name, cat.name);
-        }
-      }
+      const note = learn(Object.assign({}, row, patch), cat, deps);
       CARDS().restore(cb, id, deps, note);
     } else {
       return false;
@@ -53,7 +56,7 @@ const CategoryLearn = (() => {
     deps.tg.answerCallback(cb.callback_id, '');
     return true;
   }
-  return { handle };
+  return { handle, learn };
 })();
 
 if (typeof module !== 'undefined') module.exports = { CategoryLearn };
