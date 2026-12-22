@@ -4517,8 +4517,8 @@ function setupSheet_() {
 }
 
 function setupWebhook_() {
-  const url = Props.get('WEBAPP_URL') || ScriptApp.getService().getUrl();
-  if (!url) throw new Error('Deploy dulu sebagai Web App (Deploy > New deployment > Web app).');
+  const url = Props.get('WEBAPP_URL');
+  if (!url) throw new Error('URL Web app belum diisi. Salin dari Deploy > Manage deployments (berakhiran /exec), lalu isi di menu JejakDuit > Setup bot.');
   if (/\/dev$/.test(url)) throw new Error('URL Web App terbaca /dev. Salin URL Web app (berakhiran /exec) dari Deploy > Manage deployments ke Script Property WEBAPP_URL, lalu jalankan setup lagi.');
   Telegram.api('setWebhook', {
     url: url + '?k=' + Props.get('WEBHOOK_KEY'),
@@ -4617,9 +4617,9 @@ function openAiKeyOk_() {
   return res.getResponseCode() !== 401;
 }
 
-/** The /exec URL: pasted by Pal, or read from the deployment; '' when neither is usable. */
+/** The /exec URL pasted by Pal, or ''. Not read from ScriptApp.getService(): from the Sheet that can be a wrong /exec. */
 function webAppUrl_() {
-  const url = Props.get('WEBAPP_URL') || ScriptApp.getService().getUrl() || '';
+  const url = Props.get('WEBAPP_URL') || '';
   return /\/exec$/.test(url) ? url : '';
 }
 

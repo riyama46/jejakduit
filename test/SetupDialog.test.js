@@ -56,6 +56,13 @@ describe('setup dialog', () => {
     g = await load({ chats: [] });
     expect(g.setupSubmit(form)).toEqual({ ok: false, text: g.T.sayHi, link: 'https://t.me/dev_bot' });
   });
+  it('never uses the auto-detected URL: Google can return another /exec that does not work', async () => {
+    const g = await load();
+    g.ScriptApp.getService = () => ({ getUrl: () => 'https://script.google.com/macros/s/WRONG/exec' });
+    expect(vm.runInContext('setupHtml_()', g)).not.toContain(g.T.saved);
+    expect(g.setupSubmit({ token: '1:abc', key: 'k' }).text).toBe(g.T.badUrl);
+    expect(g.calls.map((c) => c[0])).not.toContain('setWebhook');
+  });
   it('the page never contains saved secrets', async () => {
     const g = await load({ props: { TELEGRAM_BOT_TOKEN: 'SECRET1', OPENAI_API_KEY: 'SECRET2' } });
     const html = vm.runInContext('setupHtml_()', g);
