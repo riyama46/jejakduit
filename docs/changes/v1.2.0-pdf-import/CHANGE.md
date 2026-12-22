@@ -69,7 +69,8 @@ Pal mau mengirim PDF (mutasi atau laporan belanja) dan menyusulkan November–De
 - [x] Breaking? Tidak. Tanpa izin Google baru.
 
 ## Catatan
-- Belum diuji dengan PDF asli maupun OpenAI asli. Pola "TGL: 14/11" dan "1411/FTFVA" berasal dari format e-statement BCA yang umum, belum dari file Pal.
+- Terpasang di Sheet Dev sejak 2026-12-22. `/email 30 nov` sudah jalan dengan email asli: 39 email masuk, tidak ada yang dobel.
+- PDF belum diuji dengan file asli. Pola "TGL: 14/11" dan "1411/FTFVA" berasal dari format e-statement BCA yang umum, belum dari file Pal.
 
 ## Acceptance checks
 - Given PDF mutasi, when dikirim, then tidak ada baris baru sebelum [Catat].

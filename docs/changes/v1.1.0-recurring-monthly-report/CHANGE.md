@@ -72,7 +72,7 @@ PRD Phase 2. Setelah n8n dipindah ke salinan Sheet, tidak ada lagi yang mencatat
 
 ## Catatan
 - Dibangun dengan mode autopilot Pal, lalu Pal menyetujui merge PR #6 pada 2026-12-22. Kode ada di main.
-- Status tetap `in-progress`: bot belum dipasang dan belum pernah jalan di Telegram asli. Delta baru digabung ke `docs/specs/` dan folder ini diarsipkan setelah Pal memastikan bot jalan (rilis).
+- Status tetap `in-progress`: sudah terpasang di Sheet Dev sejak 2026-12-22, tapi tagihan otomatis dan laporan bulanan belum terlihat jalan di jadwalnya sendiri. Delta baru digabung ke `docs/specs/` dan folder ini diarsipkan setelah Pal memastikan bot jalan (rilis).
 
 ## Already implemented
 Sudah ada di main (PR #1–#5) tapi belum ada di `docs/specs/`. Ikut digabung waktu rilis; rinciannya di `docs/decisions/DECISIONS.md`.
