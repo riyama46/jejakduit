@@ -12,6 +12,7 @@ const Assistant = (() => {
   const RV = () => (typeof Review !== 'undefined' ? Review : require('./Review.js').Review);
   const RP = () => (typeof Report !== 'undefined' ? Report : require('../Core/Report.js').Report);
   const CAT = () => (typeof Categorize !== 'undefined' ? Categorize : require('../Core/Categorize.js').Categorize);
+  const NT = () => (typeof Nature !== 'undefined' ? Nature : require('../Core/Nature.js').Nature);
   const ASK = () => (typeof Ask !== 'undefined' ? Ask : require('../Core/Ask.js').Ask);
   const D = () => (typeof DateWib !== 'undefined' ? DateWib : require('../Core/DateWib.js').DateWib);
   const RECENT = 8;
@@ -90,6 +91,12 @@ const Assistant = (() => {
       if (!r || r.ask) return MSG().dateUnclear(row.note || row.merchant || '', true);
       if (r.date !== String(row.txn_date).slice(0, 10)) Object.assign(patch, { txn_date: r.date, txn_time: '' });
     }
+    const next = Object.assign({}, row, patch);
+    const label = NT().valid(e.nature);
+    if (label && next.type !== 'expense' && !Object.keys(patch).length) return MSG().editNoLabel(row, opts);
+    const relabel = ['type', 'category_id', 'note'].some((k) => patch[k] !== undefined);
+    const nature = label && next.type === 'expense' ? label : relabel ? NT().after(row, next, ctx.categories) : row.nature || '';
+    if (nature !== (row.nature || '')) patch.nature = nature;
     if (!Object.keys(patch).length) return MSG().editNothing(row, opts);
 
     const prev = {};

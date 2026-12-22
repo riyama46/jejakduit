@@ -5,6 +5,8 @@ module.exports = [
   { id: 'transport-ojol-bensin', group: 'Transport', name: 'Transport / ojol / bensin', type: 'expense', default_nature: 'need', aliases: 'gojek, grab, ojol, bensin, pertalite, pertamax, tol, krl, mrt, pertamina, spbu, shell', active: true },
   { id: 'parking-pakogah', group: 'Transport', name: 'Parking / PakOgah', type: 'expense', default_nature: 'need', aliases: 'parkir, pakogah, parking', active: true },
   { id: 'barber-selfcare', group: 'Personal', name: 'Barber / selfcare', type: 'expense', default_nature: '', aliases: 'barber, potong rambut, cukur, skincare', active: true },
+  { id: 'sport', group: 'Lifestyle', name: 'Sport', type: 'expense', default_nature: '', aliases: 'gym, futsal, badminton, olahraga', active: true },
+  { id: 'game', group: 'Lifestyle', name: 'Game', type: 'expense', default_nature: 'want', aliases: 'game, steam', active: true },
   { id: 'others', group: 'Other', name: 'Others', type: 'expense', default_nature: '', aliases: 'lain-lain, misc, other', active: true },
   { id: 'e-wallet-top-up', group: 'Other', name: 'E-wallet top-up', type: 'expense', default_nature: '', aliases: 'topup, top up, gopay, ovo, dana, shopeepay, isi saldo', active: true },
   { id: 'bank-fee', group: 'System', name: 'Bank fee', type: 'expense', default_nature: 'need', aliases: 'biaya admin, admin fee, bank fee', active: true },

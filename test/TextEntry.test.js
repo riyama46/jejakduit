@@ -13,13 +13,13 @@ describe('TextEntry fast path', () => {
     ]);
     expect(h.tx[0].raw_input).toBe('parkir 5rb, kopi 18rb cash');
     expect(h.sent).toHaveLength(1);
-    expect(h.sent[0].text).toBe('Dicatat 2 transaksi:\n− Rp5.000 Parkir · BCA · Parking / PakOgah\n− Rp18.000 Kopi · Cash · Food');
+    expect(h.sent[0].text).toBe('Dicatat 2 transaksi:\n− Rp5.000 Parkir · BCA · Parking / PakOgah · need\n− Rp18.000 Kopi · Cash · Food · want');
   });
   it('relative date from message.date: kemarin', () => {
     const h = makeDeps();
     TextEntry.handle(msg('kemarin bensin 50rb cash'), h.deps);
     expect(h.tx[0]).toMatchObject({ txn_date: '2026-12-10', txn_time: '', category_id: 'transport-ojol-bensin', account: 'Cash' });
-    expect(h.sent[0].text).toBe('Dicatat: − Rp50.000 Bensin · Cash · Transport / ojol / bensin · kemarin');
+    expect(h.sent[0].text).toBe('Dicatat: − Rp50.000 Bensin · Cash · Transport / ojol / bensin · need · kemarin');
   });
   it('regresi: kopi di SPBU = Food', () => {
     const h = makeDeps();
@@ -34,7 +34,7 @@ describe('TextEntry fast path', () => {
     expect(h.sent[0].text).toBe('Rp59 kecil banget. Maksudnya Rp59.000?');
     TextEntry.answer(h.pending[0], 0, { chat_id: 42, message_id: 101, callback_id: 'cb1' }, h.deps);
     expect(h.tx[0]).toMatchObject({ amount: 59000, category_id: 'barber-selfcare' });
-    expect(h.edits[0].card.text).toBe('Dicatat: − Rp59.000 Potong rambut · BCA · Barber / selfcare');
+    expect(h.edits[0].card.text).toBe('Dicatat: − Rp59.000 Potong rambut · BCA · Barber / selfcare · need');
     expect(h.pending[0].status).toBe('resolved');
   });
   it('double tap on an answered card is idempotent', () => {

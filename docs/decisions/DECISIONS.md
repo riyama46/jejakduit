@@ -48,3 +48,11 @@ v1.2.0 (2026-12-22), reasons and rejected alternatives in docs/changes/v1.2.0-pd
 - **DEC-014 Password-protected PDFs are refused**; Pal never types a bank password into the chat.
 - **DEC-015 One recorded row answers at most one document line** (`Dedup.matchLines`), for screenshots too.
 - **DEC-016 Older bank mails are read on request with /email**, not by widening the 15-minute job.
+
+v1.3.0 (2026-12-22), reasons and rejected alternatives in docs/changes/v1.3.0-need-want/CHANGE.md:
+
+- **DEC-017 Need/want rules approved by Pal**: main meals and groceries need, coffee and snacks want, Barber need, Sport want, Other empty.
+- **DEC-018 Food is split by its words** (`Core/Nature.js`), so it also works for emails, mutasi and the fast path.
+- **DEC-019 Built-in defaults for Barber and Sport**; a filled `default_nature` in the Sheet wins.
+- **DEC-020 A label Pal names wins, for that row only.**
+- **DEC-021 A changed category, type or note recomputes an automatic label** and keeps one Pal picked.

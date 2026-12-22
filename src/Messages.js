@@ -9,7 +9,7 @@ const Messages = (() => {
   const truthy_ = (v) => v === true || String(v).toUpperCase() === 'TRUE';
 
   /**
-   * One ConfirmCard line: "− Rp18.000 Kopi · Cash · Food[ · kemarin][ · 12:15][ · email][ ✓]".
+   * One ConfirmCard line: "− Rp18.000 Kopi · Cash · Food[ · want][ · kemarin][ · 12:15][ · email][ ✓]".
    * @param {Object} row Transactions row; opts {today, categoryName(id), showTime}
    */
   function line(row, opts) {
@@ -21,6 +21,7 @@ const Messages = (() => {
     parts.push(`${SIGN[row.type] || '−'} ${F.rupiah(row.amount)} ${what}`.trim());
     if (row.type !== 'transfer') parts.push(F.esc(row.account));
     if (row.category_id) parts.push(F.esc(opts.categoryName(row.category_id)));
+    if (row.type === 'expense' && (row.nature === 'need' || row.nature === 'want')) parts.push(row.nature);
     if (row.txn_date && row.txn_date !== opts.today) parts.push(F.dateShort(row.txn_date, opts.today));
     if (opts.showTime && row.txn_time) parts.push(row.txn_time);
     if (SOURCE_LABEL[row.source]) parts.push(SOURCE_LABEL[row.source]);
@@ -342,6 +343,7 @@ const Messages = (() => {
     text: 'Ketik aja seperti chat:\n• kopi 18rb\n• parkir 5rb, makan siang 30rb bni\n• kemarin bensin 50rb cash\n' +
       'Kirim foto struk, screenshot mutasi, PDF mutasi, atau voice note.\nTransaksi myBCA masuk sendiri dari email. Yang lama: /email 30 nov\n' +
       'Salah catat? Bilang aja "yang tadi harusnya 25rb" atau tap tombol di kartunya.\n' +
+      'Label need/want terisi sendiri. Kurang pas? Bilang "yang tadi want aja".\n' +
       'Mau tahu sesuatu? Tanya aja: "minggu ini habis berapa buat makan?"',
   });
   /** /start = /help + setup status line. checks = [{label, ok, fix}] */
@@ -561,6 +563,7 @@ const Messages = (() => {
     return { text: `Diubah: ${line(after, opts)}\n<s>${line(before, opts)}</s>${note ? `\n${note}` : ''}`, keyboard: kb };
   }
   const editNothing = (row, opts) => ({ text: `Itu sudah sesuai, nggak ada yang aku ubah:\n${line(row, opts)}` });
+  const editNoLabel = (row, opts) => ({ text: `Label need/want cuma buat pengeluaran, jadi ini nggak aku ubah:\n${line(row, opts)}` });
   const editSmall = (amount) => ({ text: `${fmt_().rupiah(amount)} kecil banget, jadi belum aku ubah. Kalau maksudnya ${fmt_().rupiah(amount * 1000)}, bilang "jadi ${amount}rb".` });
   const editCancelled = () => ({ text: 'Oke, nggak ada yang diubah.' });
   /** Which row did Pal mean? One row per button. */
@@ -593,7 +596,7 @@ const Messages = (() => {
   /** q = Ask.normalize(), res = Ask.run(). */
   function askAnswer(q, res, opts, maxRows) {
     const F = fmt_();
-    const about = q.category_ids.map((id) => opts.categoryName(id)).concat(q.search ? [`"${q.search}"`] : [], q.account ? [`dari ${q.account}`] : []).join(', ');
+    const about = (q.nature ? [q.nature] : []).concat(q.category_ids.map((id) => opts.categoryName(id)).concat(q.search ? [`"${q.search}"`] : [], q.account ? [`dari ${q.account}`] : [])).join(', ');
     const kind = q.metric === 'spent' ? 'Pengeluaran' : q.metric === 'earned' ? 'Pemasukan' : 'Transaksi';
     const subject = F.esc(about ? `${kind} ${about}` : kind);
     const when = periodLabel_(q.range);
@@ -606,6 +609,7 @@ const Messages = (() => {
       const diff = d === 0 ? 'sama persis' : `sekarang ${F.rupiah(d)} lebih ${d > 0 ? 'banyak' : 'sedikit'}`;
       lines.push(`${F.cap(periodLabel_(q.compare))}: ${F.rupiah(res.compareTotal)}, ${diff}.`);
     }
+    if (res.unlabelled && res.unlabelled.count) lines.push(`Belum ada label: ${F.rupiah(res.unlabelled.total)} dari ${res.unlabelled.count} transaksi, nggak ikut dihitung.`);
     if (q.metric === 'list' && res.count) return withHeading(lines.join('\n'), lastList(res.rows.slice(0, maxRows), opts));
     if (res.byCategory.length > 1) res.byCategory.slice(0, 5).forEach((c) => lines.push(`• ${F.esc(opts.categoryName(c.category_id))} ${F.rupiah(c.amount)}`));
     else if (res.count > 1) {
@@ -661,7 +665,7 @@ const Messages = (() => {
   };
 
   return {
-    editedCard, editNothing, editSmall, editCancelled, editTarget, askUnclear, chatReply, balanceOne, askAnswer,
+    editedCard, editNothing, editNoLabel, editSmall, editCancelled, editTarget, askUnclear, chatReply, balanceOne, askAnswer,
     DUP_NEW, DUP_CANCEL, mutasiRows, amountOnly, unsupported, failed, tapFailed, cashSmall,
     line, confirmCard, mergedCard, amountSuspicious, possibleDuplicate, help, start, noAmount, llmFailed, quotaReached,
     editIgnored, sheetBusy, tooManyItems, dateUnclear, unknownCommand, buttonExpired, alreadyProcessed, cancelled, setupChecks,

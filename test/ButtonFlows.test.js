@@ -28,13 +28,13 @@ describe('CategoryLearn (tombol Kategori)', () => {
     const h = setup([kopi, qris]);
     tap(h, 'c|T0002', [[{ callback_data: 'c|T0002' }]]);
     expect(lastEdit(h).text).toContain('Pilih grup:');
-    expect(lastEdit(h).keyboard.flat().map((b) => b.text)).toEqual(['Living', 'Transport', 'Personal', 'Other', 'System', 'Batal']);
+    expect(lastEdit(h).keyboard.flat().map((b) => b.text)).toEqual(['Living', 'Transport', 'Lifestyle', 'Personal', 'Other', 'System', 'Batal']);
     tap(h, 'cg|T0002|Living');
     expect(lastEdit(h).keyboard[0].map((b) => b.text)).toEqual(['Food', 'Kuota / Pulsa']);
     tap(h, 'cs|T0002|food', [[{ callback_data: 'cs|T0002|food' }]]);
     expect(h.tx[1]).toMatchObject({ category_id: 'food', flag: '' });
     expect(h.rules).toEqual([expect.objectContaining({ pattern: 'KOPI CONTOH', category_id: 'food', source: 'correction' })]);
-    expect(lastEdit(h).text).toBe('Dicatat: − Rp32.000 KOPI CONTOH 49 · BCA · Food · email\nOke, KOPI CONTOH 49 → Food. Lain kali otomatis.');
+    expect(lastEdit(h).text).toBe('Dicatat: − Rp32.000 KOPI CONTOH 49 · BCA · Food · want · email\nOke, KOPI CONTOH 49 → Food. Lain kali otomatis.');
   });
   it('the learned rule is used by the next text entry', () => {
     const h = setup([qris]);

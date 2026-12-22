@@ -9,6 +9,7 @@ const TextEntry = (() => {
   const D = () => (typeof DateWib !== 'undefined' ? DateWib : require('../Core/DateWib.js').DateWib);
   const FP = () => (typeof FastPath !== 'undefined' ? FastPath : require('../Core/FastPath.js').FastPath);
   const CAT = () => (typeof Categorize !== 'undefined' ? Categorize : require('../Core/Categorize.js').Categorize);
+  const NT = () => (typeof Nature !== 'undefined' ? Nature : require('../Core/Nature.js').Nature);
   const DD = () => (typeof Dedup !== 'undefined' ? Dedup : require('../Core/Dedup.js').Dedup);
   const LG = () => (typeof Ledger !== 'undefined' ? Ledger : require('./Ledger.js').Ledger);
   const MSG = () => (typeof Messages !== 'undefined' ? Messages : require('../Messages.js').Messages);
@@ -42,7 +43,7 @@ const TextEntry = (() => {
       date = D().ymd(msgDate);
     }
 
-    const cat = CAT().categorize({ text: item.desc, merchant: item.merchant, type, llmCategoryId: item.category_id }, {
+    const cat = CAT().categorize({ text: item.desc, merchant: item.merchant, type, llmCategoryId: item.category_id, nature: item.nature, natureGuess: item.natureGuess }, {
       categories: ctx.categories, rules: ctx.rules, locationWords: parseJson_(ctx.state.location_words, []),
     });
     if (cat.type_override === 'income' || cat.type_override === 'expense') type = cat.type_override;
@@ -84,10 +85,11 @@ const TextEntry = (() => {
       categories: ctx.categories, rules: ctx.rules,
     });
     deps.store.bumpCounter(monthKey);
+    const label = NT().stated(msg.text) ? 'nature' : 'natureGuess';
     const items = (res.items || []).filter((i) => Number.isInteger(i.amount) && i.amount > 0).map((i) => ({
       desc: i.note || i.merchant || '', merchant: i.merchant || '', amount: i.amount, type: i.type, account: i.account,
       to_account: i.to_account, category_id: i.category_id, day: i.day, month: i.month, year: i.year, time: i.time || '',
-      dateText: i.date_text || '', ewallet: i.type === 'expense' ? FP().ewalletName(i.paid_with) : '', confidence: 0.9,
+      dateText: i.date_text || '', ewallet: i.type === 'expense' ? FP().ewalletName(i.paid_with) : '', confidence: 0.9, [label]: i.nature || '',
     }));
     // Relative dates are computed here, not by the AI. No date on any item -> look in the whole message.
     const dated = items.some((i) => i.dateText || (i.day && i.month));

@@ -7,6 +7,7 @@ const CategoryLearn = (() => {
   const CARDS = () => (typeof Cards !== 'undefined' ? Cards : require('./Cards.js').Cards);
   const MER = () => (typeof Merchant !== 'undefined' ? Merchant : require('../Core/Merchant.js').Merchant);
   const FM = () => (typeof Fmt !== 'undefined' ? Fmt : require('../Fmt.js').Fmt);
+  const NT = () => (typeof Nature !== 'undefined' ? Nature : require('../Core/Nature.js').Nature);
   const D = () => (typeof DateWib !== 'undefined' ? DateWib : require('../Core/DateWib.js').DateWib);
   const GROUP_ORDER = ['Living', 'Transport', 'Lifestyle', 'Personal', 'Growth', 'Other', 'System', 'Income'];
 
@@ -22,7 +23,9 @@ const CategoryLearn = (() => {
     const name = row.merchant || (['text', 'voice'].indexOf(row.source) >= 0 ? FM().cap(row.note) : '');
     const pattern = name && MER().normalize(name);
     if (!pattern) return '';
-    deps.store.upsertRule({ pattern, match: 'exact', category_id: cat.id, nature: row.nature || '', source: 'correction', now: D().iso(deps.now()) });
+    // Only a label Pal picked himself goes into the Rule; an automatic one stays free to follow the words.
+    const nature = row.nature && row.nature !== NT().ofRow(row, [cat]) ? row.nature : '';
+    deps.store.upsertRule({ pattern, match: 'exact', category_id: cat.id, nature, source: 'correction', now: D().iso(deps.now()) });
     return MSG().ruleLearned(name, cat.name);
   }
 
@@ -46,7 +49,7 @@ const CategoryLearn = (() => {
       const cat = cats.find((c) => c.id === arg);
       if (!cat) { deps.tg.answerCallback(cb.callback_id, MSG().buttonExpired()); return true; }
       const patch = { category_id: cat.id, flag: row.flag === 'others_uncat' ? '' : row.flag };
-      if (!row.nature && cat.default_nature) patch.nature = cat.default_nature;
+      patch.nature = NT().after(row, Object.assign({}, row, patch), ctx.categories);
       deps.store.updateTransaction(id, patch);
       const note = learn(Object.assign({}, row, patch), cat, deps);
       CARDS().restore(cb, id, deps, note);

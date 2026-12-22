@@ -5,6 +5,7 @@
  */
 const Classify = (() => {
   const CAT = () => (typeof Categorize !== 'undefined' ? Categorize : require('./Categorize.js').Categorize);
+  const NT = () => (typeof Nature !== 'undefined' ? Nature : require('./Nature.js').Nature);
   const EWALLET = /\b(GOPAY|SHOPEEPAY|OVO|DANA|LINKAJA)\b/i;
   const EWALLET_NAME = { GOPAY: 'GoPay', SHOPEEPAY: 'ShopeePay', OVO: 'OVO', DANA: 'DANA', LINKAJA: 'LinkAja' };
   const ATM = /\b(tarik tunai|tartun|atm|cash withdrawal|penarikan tunai)\b/i;
@@ -83,7 +84,7 @@ const Classify = (() => {
     if (cat.type_override === 'transfer') row.category_id = '';
     return row;
   }
-  function natureOf_(id, ctx) { const c = (ctx.categories || []).find((x) => x.id === id); return (c && c.default_nature) || ''; }
+  function natureOf_(id, ctx) { return NT().of((ctx.categories || []).find((x) => x.id === id), ''); }
 
   /**
    * Parsed email (EmailParse ok result) -> rows.

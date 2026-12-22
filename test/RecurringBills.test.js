@@ -21,7 +21,7 @@ describe('RecurringBills', () => {
     const h = setup();
     expect(RecurringBills.run(h.deps)).toMatchObject({ written: 1 });
     expect(h.tx[0]).toMatchObject({ source: 'recurring', recurring_id: 'R001', batch_id: 'R001-2027-01-05', txn_date: '2027-01-05', amount: 1500000, verified: false });
-    expect(h.sent[0].text).toBe('Tagihan rutin hari ini\nDicatat: − Rp1.500.000 Kos Contoh · BCA · Kuota / Pulsa · rutin');
+    expect(h.sent[0].text).toBe('Tagihan rutin hari ini\nDicatat: − Rp1.500.000 Kos Contoh · BCA · Kuota / Pulsa · need · rutin');
     expect(h.recurring[0].last_run).toBe('2027-01-05');
     RecurringBills.run(h.deps);
     h.recurring[0].last_run = '2026-12-05'; // crash before last_run was saved
