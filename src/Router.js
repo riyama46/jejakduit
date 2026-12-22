@@ -56,7 +56,11 @@ const Router = (() => {
         let r;
         if (kind === 'voice') r = VE().handle(Object.assign(msg, { voice: m.voice }), deps);
         else if (kind === 'photo') r = PE().handle(Object.assign(msg, { photo: photoOf_(m) }), deps);
-        else r = /^\//.test(msg.text.trim()) ? CMD().handle(msg, deps) : TE().handle(msg, deps);
+        else {
+          const command = CMD().fromWords(msg.text);
+          if (command) msg.text = command;
+          r = /^\//.test(msg.text.trim()) ? CMD().handle(msg, deps) : TE().handle(msg, deps);
+        }
         status = r.status; error = r.error || '';
       }
     } catch (e) {

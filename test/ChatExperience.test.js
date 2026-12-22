@@ -203,6 +203,23 @@ describe('e-wallet in typed entries (beyond spec v1.0)', () => {
   });
 });
 
+describe('commands as plain words (beyond spec v1.0)', () => {
+  it('"Saldo?" and "undo" work without a slash and without AI', () => {
+    const h = chat({ balances: [{ account: 'Cash', balance: 5000, liquid: true }] });
+    h.say('Saldo?');
+    expect(h.sent[0].text).toMatch(/^Saldo sekarang/);
+    h.say('kopi 18rb cash'); h.tx[0].created_at = '2026-12-11T20:00:00+07:00';
+    h.say('batalin');
+    expect(h.tx[0].status).toBe('void');
+    expect(h.aiCalls).toHaveLength(0);
+  });
+  it('only as the whole message: "saldo ovo 50rb" is still an entry', () => {
+    const h = chat({ aiResult: { items: [item({ amount: 50000, note: 'saldo ovo' })] } });
+    h.say('saldo ovo 50rb');
+    expect(h.tx[0].amount).toBe(50000);
+  });
+});
+
 describe('quick and honest replies', () => {
   it('text without any number answers at once, without AI', () => {
     const h = chat();

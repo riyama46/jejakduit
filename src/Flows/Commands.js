@@ -17,6 +17,17 @@ const Commands = (() => {
     return { status: 'done' };
   }
 
+  /** Whole messages that mean a command, for typing without the slash. */
+  const WORDS = {
+    saldo: 'balance', 'cek saldo': 'balance', undo: 'undo', batal: 'undo', batalin: 'undo', batalkan: 'undo',
+    rekap: 'summary', ringkasan: 'summary', help: 'help', bantuan: 'help', menu: 'help', 'cek cash': 'cash', 'cek dompet': 'cash',
+  };
+  /** "Saldo?" -> "/balance"; null when the text is not one of the words above. */
+  function fromWords(text) {
+    const c = WORDS[String(text || '').toLowerCase().replace(/[?!.]+$/, '').replace(/\s+/g, ' ').trim()];
+    return c ? '/' + c : null;
+  }
+
   function handle(msg, deps) {
     const cmd = String(msg.text).trim().split(/\s+/)[0].slice(1).replace(/@.*$/, '').toLowerCase();
     if (cmd === 'start') {
@@ -45,7 +56,7 @@ const Commands = (() => {
     }
     return { status: 'done' };
   }
-  return { handle };
+  return { handle, fromWords };
 })();
 
 if (typeof module !== 'undefined') module.exports = { Commands };
