@@ -12,11 +12,33 @@ const EmailIngest = (() => {
   const MAX_PER_CARD = 10;
   const SILENT = { disable_notification: true };
 
-  /** @return {{written:number, merged:number, asked:number, unparsed:number, skipped:number, error?:string}} */
-  function run(deps) {
+  const MAX_BACKFILL = 60; // about 2 seconds each; Apps Script stops at 6 minutes
+  const MAX_BACK_DAYS = 120;
+
+  /** /email 30 nov: bank mails older than the 7 days the job reads. */
+  function command(msg, deps) {
+    const say = (card) => { deps.tg.send(msg.chat_id, card); return { status: 'done' }; };
+    const today = D().ymd(deps.now());
+    const arg = D().relative(String(msg.text).trim().split(/\s+/).slice(1).join(' '), deps.now());
+    if (!arg || !arg.date) return say(MSG().emailHow());
+    if (D().diffDays(today, arg.date) < 7) return say(MSG().emailAuto());
+    if (D().diffDays(today, arg.date) > MAX_BACK_DAYS) return say(MSG().emailTooOld(MAX_BACK_DAYS));
+    deps.tg.typing(msg.chat_id);
+    const r = run(deps, { since: arg.date });
+    if (r.error) { deps.tg.send(msg.chat_id, MSG().emailFailed()); return { status: 'error', error: r.error }; }
+    return say(MSG().emailDone(r, arg.date, today));
+  }
+
+  /**
+   * @param {{since:string}} [back] read older mails from this date instead of the last 7 days
+   * @return {{written:number, merged:number, asked:number, unparsed:number, skipped:number, left?:number, error?:string}}
+   */
+  function run(deps, back) {
     const out = { written: 0, merged: 0, asked: 0, unparsed: 0, skipped: 0 };
     let msgs;
-    try { msgs = deps.gmail.fetch(); } catch (e) {
+    try {
+      if (back) { const r = deps.gmail.fetchSince(back.since, MAX_BACKFILL); msgs = r.msgs; out.left = r.left; } else msgs = deps.gmail.fetch();
+    } catch (e) {
       deps.store.logError('EmailIngest', 'gmail', e.message, '', {});
       return Object.assign(out, { error: e.message });
     }
@@ -62,7 +84,7 @@ const EmailIngest = (() => {
       }
     });
 
-    if (sawBca) deps.store.setState('last_bca_email_at', nowIso);
+    if (sawBca && !back) deps.store.setState('last_bca_email_at', nowIso);
     out.written = fresh.length;
     if (fresh.length) {
       const o = LG().opts(ctx, D().ymd(deps.now()));
@@ -72,7 +94,7 @@ const EmailIngest = (() => {
     return out;
   }
 
-  return { run };
+  return { run, command };
 })();
 
 if (typeof module !== 'undefined') module.exports = { EmailIngest };

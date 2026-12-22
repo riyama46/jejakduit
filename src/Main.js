@@ -3,12 +3,12 @@
  */
 
 function deps_() {
-  return { store: Store, tg: Telegram, ai: OpenAI, now: () => new Date(), props: { allowedChatId: Props.get('ALLOWED_CHAT_ID') } };
+  return { store: Store, tg: Telegram, ai: OpenAI, gmail: Gmail, now: () => new Date(), props: { allowedChatId: Props.get('ALLOWED_CHAT_ID') } };
 }
 
 /** Job: every 15 min (installTriggers). Bank e-mails -> Transactions, one silent EmailBatchCard. */
 function pollBankEmails() {
-  const deps = Object.assign(deps_(), { gmail: Gmail });
+  const deps = deps_();
   const r = EmailIngest.run(deps);
   console.log('pollBankEmails', JSON.stringify(r));
   return r;

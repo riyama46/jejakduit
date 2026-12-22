@@ -13,6 +13,7 @@ const Router = (() => {
   const ST = () => (typeof SelfTransfer !== 'undefined' ? SelfTransfer : require('./Flows/SelfTransfer.js').SelfTransfer);
   const VE = () => (typeof VoiceEntry !== 'undefined' ? VoiceEntry : require('./Flows/VoiceEntry.js').VoiceEntry);
   const PE = () => (typeof PhotoEntry !== 'undefined' ? PhotoEntry : require('./Flows/PhotoEntry.js').PhotoEntry);
+  const PDF = () => (typeof PdfEntry !== 'undefined' ? PdfEntry : require('./Flows/PdfEntry.js').PdfEntry);
   const NC = () => (typeof NudgeCash !== 'undefined' ? NudgeCash : require('./Flows/NudgeCash.js').NudgeCash);
   const MUT = () => (typeof Mutasi !== 'undefined' ? Mutasi : require('./Flows/Mutasi.js').Mutasi);
   const CC = () => (typeof CashCheck !== 'undefined' ? CashCheck : require('./Flows/CashCheck.js').CashCheck);
@@ -24,8 +25,10 @@ const Router = (() => {
   function kindOf_(m) {
     if (m.voice) return 'voice';
     if (photoOf_(m)) return 'photo';
+    if (isPdf_(m)) return 'pdf';
     return m.text ? 'text' : 'other'; // sticker, video, location, ...
   }
+  const isPdf_ = (m) => !!(m && m.document) && (m.document.mime_type === 'application/pdf' || /\.pdf$/i.test(m.document.file_name || ''));
   /** Largest photo size, or an image sent as a file (uncompressed screenshot). */
   function photoOf_(m) {
     if (m && m.photo && m.photo.length) return m.photo[m.photo.length - 1];
@@ -54,7 +57,7 @@ const Router = (() => {
       deps.store.inboxStart({
         update_id: update.update_id, chat_id: chatId, kind,
         msg_date: m ? D().iso(D().fromUnix(m.date)) : '', text: cq ? cq.data : String((m && (m.text || m.caption)) || '').slice(0, 500),
-        file_id: m && m.voice ? m.voice.file_id : photoOf_(m) ? photoOf_(m).file_id : '',
+        file_id: m && m.voice ? m.voice.file_id : photoOf_(m) ? photoOf_(m).file_id : isPdf_(m) ? m.document.file_id : '',
       });
       if (kind === 'callback') status = callback_(cq, deps);
       else if (kind === 'edited') { deps.tg.send(chatId, MSG().editIgnored()); status = 'ignored'; }
@@ -64,6 +67,7 @@ const Router = (() => {
         let r;
         if (kind === 'voice') r = VE().handle(Object.assign(msg, { voice: m.voice }), deps);
         else if (kind === 'photo') r = PE().handle(Object.assign(msg, { photo: photoOf_(m) }), deps);
+        else if (kind === 'pdf') r = PDF().handle(Object.assign(msg, { document: m.document }), deps);
         else {
           const command = CMD().fromWords(msg.text);
           if (command) msg.text = command;
@@ -84,7 +88,7 @@ const Router = (() => {
   }
 
   /** Flows that answer QuestionCards (Pending), each returns false for kinds it does not own. */
-  function answerers_() { return [AS(), TE(), ST(), PE(), MUT(), NC(), CC(), RB()]; }
+  function answerers_() { return [AS(), TE(), ST(), PE(), MUT(), NC(), CC(), RB(), PDF()]; }
 
   function callback_(cq, deps) {
     const parts = String(cq.data || '').split('|');

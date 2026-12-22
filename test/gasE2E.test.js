@@ -115,6 +115,38 @@ describe('whole bundle on simulated Google services', () => {
     expect(g.run('monthlyReport').tg[0].text).toContain('Laporan November 2026');
     expect(errors()).toEqual([]);
   });
+  it('PDF statement: nothing written before [Catat], the same PDF again adds nothing', () => {
+    const r = (d, a, desc, extra) => Object.assign({ d, m: 11, y: null, t: null, a, dir: 'out', desc, who: '', ok: true }, extra);
+    const head = { doc_kind: 'statement', bank: 'BCA', currency: 'IDR', page_count: 2, period_from: '2026-11-01', period_to: '2026-11-30', opening: 1000000, closing: 953000, total_in: null, total_out: null, merchant: '', date: null, total: null, items_count: 0, items_summary: '', payment_method_hint: 'unknown' };
+    const pages = [[r(23, 18000, 'QR KOPI'), r(23, 18000, 'QR KOPI')], [r(24, 11000, 'QR WARUNG')]];
+    g = makeGas({ tabs: tabs(), ai: { pdf: { head, pages } } });
+    g.ctx.setupSubmit({ token: '1:t', key: 'k', url: 'https://script.google.com/macros/s/I/exec' });
+    const n = g.rows('Transactions').length;
+    const card = g.pdf('').last;
+    expect(card.text).toBe('Mutasi BCA 23–24 Nov: 3 baris.\nKeluar Rp47.000.\n3 baru, 0 sudah tercatat.\nJumlahnya cocok dengan total di PDF ✓');
+    expect(g.rows('Transactions')).toHaveLength(n);
+    g.tap(card, 'Catat');
+    expect(g.rows('Transactions').slice(n).map((x) => [x.txn_date, x.amount, x.source])).toEqual([['2026-11-23', 18000, 'statement'], ['2026-11-23', 18000, 'statement'], ['2026-11-24', 11000, 'statement']]);
+    const again = g.pdf('').last;
+    expect(again.text).toContain('0 baru, 3 sudah tercatat');
+    g.tap(again, 'Catat');
+    expect(g.rows('Transactions')).toHaveLength(n + 3);
+    expect(g.rows('Transactions').at(-1)).toMatchObject({ verified: true, verified_by: 'mutasi' });
+    expect(errors()).toEqual([]);
+  });
+  it('/email reads mails older than a week, once', () => {
+    const old = mails.map((m) => Object.assign({ at: '2026-12-11T05:00:00Z' }, m)).concat([Object.assign(mail('new', 'bca_qris.html'), { at: '2026-12-21T05:00:00Z' })]);
+    g = makeGas({ tabs: tabs(), mails: old });
+    g.ctx.setupSubmit({ token: '1:t', key: 'k', url: 'https://script.google.com/macros/s/I/exec' });
+    const n = g.rows('Transactions').length;
+    expect(g.say('/email 1 des').last.text).toMatch(/^Email bank sejak 1 Des: \d+ baru/);
+    const total = g.rows('Transactions').length;
+    expect(total).toBeGreaterThan(n);
+    expect(g.props.EMAIL_SEEN).not.toContain('"new"');
+    expect(g.say('/email 1 des').last.text).toBe('Nggak ada email bank baru sejak 1 Des.');
+    expect(g.rows('Transactions')).toHaveLength(total);
+    expect(errors()).toEqual([]);
+  });
   it('voice and photo', () => {
     const doc = { doc_kind: 'receipt', bank: null, payment_method_hint: 'cash', currency: 'IDR', year_visible: true, merchant: 'WARUNG CONTOH', total: 27000, items_count: 2, items_summary: 'nasi, teh', transactions: [{ day: 21, month: 12, year: 2026, time: '19:05', amount: 27000, direction: 'out', description: '', counterparty: '', ref_no: '', pending: false, readable: true, raw: '' }] };
     g = makeGas({ tabs: tabs(), ai: { voice: 'bakso 20rb cash', image: doc } });

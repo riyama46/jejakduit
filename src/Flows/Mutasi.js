@@ -1,6 +1,6 @@
 /**
  * Flow Mutasi (APP_FLOW) + SplitRefund answers. Also used by PhotoEntry for bank-app receipts and
- * transfer proofs (mode 'photo'): each line goes through Classify + Dedup, then write or ask.
+ * transfer proofs (mode 'photo') and by PdfEntry: each line goes through Classify + Dedup, then write or ask.
  * doc = OpenAI.parseImage result; base = {batch_id, tg_file_id, inbox_update_id, raw_input}.
  */
 const Mutasi = (() => {
@@ -14,6 +14,7 @@ const Mutasi = (() => {
   const INCOME_CATS = ['income-split-refund', 'income-freelance', 'income-sales', 'income-others'];
   const MAX_UNREADABLE_CARDS = 3;
   const MAX_ROWS_PER_CARD = 20;
+  const MAX_QUESTIONS = 5;
   /** Account/card numbers never reach the Sheet (SEC-1): long digit runs in free text are masked. */
   const mask_ = (s) => String(s || '').replace(/\d[\d -]{6,}\d/g, (m) => '••' + m.replace(/\D/g, '').slice(-3));
 
@@ -38,20 +39,20 @@ const Mutasi = (() => {
   }
 
   /**
-   * Classify + Dedup + write every line. mode 'mutasi' (summary card, verify, skip PEND) or
-   * 'photo' (bank-app receipt / transfer proof: ConfirmCard like TextEntry).
+   * What processDoc would do with every line, without writing anything. mode:
+   * 'mutasi' = statement lines (they verify what is recorded, PEND is skipped),
+   * 'photo' = bank-app receipt / transfer proof, 'list' = purchases or transfers from a PDF.
    */
-  function processDoc(doc, account, msg, deps, base, mode) {
+  function plan(doc, account, msg, deps, base, mode) {
     const ctx = deps.store.context();
     const msgDate = D().fromUnix(msg.date);
     const nowIso = D().iso(deps.now());
-    const o = LG().opts(ctx, D().ymd(deps.now()));
     const cctx = {
       categories: ctx.categories, rules: ctx.rules, locationWords: LG().parseJson(ctx.state.location_words, []),
       ownerPatterns: CLS().ownerPatterns(ctx.state.owner_name_patterns), account, batchId: base.batch_id, nowIso, fileId: base.tg_file_id,
     };
-    const info = { account, total: 0, verified: 0, fresh: 0, ask: 0, skipped: 0, unreadable: 0, from: '', to: '' };
-    const toWrite = []; const merged = []; const questions = []; const unreadable = [];
+    const info = { account, mode, total: 0, verified: 0, fresh: 0, ask: 0, skipped: 0, unreadable: 0, from: '', to: '', in: 0, out: 0 };
+    const toWrite = []; const merged = []; const questions = []; const unreadable = []; const items = [];
 
     (doc.transactions || []).forEach((t) => {
       info.total++;
@@ -60,46 +61,68 @@ const Mutasi = (() => {
       if (!t.readable || !Number.isInteger(t.amount) || t.amount <= 0 || !date) { info.unreadable++; unreadable.push(mask_(t.raw || t.description)); return; }
       if (!info.from || date < info.from) info.from = date;
       if (!info.to || date > info.to) info.to = date;
+      info[t.direction === 'in' ? 'in' : 'out'] += t.amount;
       const line = { direction: t.direction, amount: t.amount, txn_date: date, txn_time: t.time || '', description: mask_(t.description), counterparty: mask_(t.counterparty), ref_no: t.ref_no || '' };
       const c = CLS().fromMutasiLine(line, cctx);
       const row = Object.assign(c.row, { inbox_update_id: base.inbox_update_id, raw_input: base.raw_input || c.row.raw_input });
-      if (mode === 'photo') Object.assign(row, { source: 'photo', confidence: 0.85 });
-      const probe = { account, type: t.direction === 'in' ? 'income' : 'expense', direction: t.direction, to_account: '' };
-      const s = LG().settle(row, deps, probe);
-      if (s.kind === 'merge') { info.verified++; merged.push(s.row); return; }
-      if (s.kind === 'ambiguous') { info.ask++; questions.push({ kind: 'match', row, s }); return; }
-      if (c.ask === 'self_transfer_target' || c.ask === 'self_transfer_source') { info.ask++; questions.push({ kind: c.ask, row }); return; }
-      toWrite.push({ row, ask: c.ask });
+      if (mode !== 'mutasi') Object.assign(row, { source: mode === 'photo' ? 'photo' : 'pdf', confidence: 0.85 });
+      items.push({ row, ask: c.ask, probe: { account, type: t.direction === 'in' ? 'income' : 'expense', direction: t.direction, to_account: '' } });
     });
 
-    const written = toWrite.length ? deps.store.appendTransactions(toWrite.map((x) => x.row)) : [];
-    info.fresh = written.length;
-    written.forEach((w, i) => { if (toWrite[i].ask === 'income_type') { info.ask++; questions.push({ kind: 'income_type', row: w }); } });
+    // A PDF sent twice must not repeat its rows, also on Cash.
+    const dopts = mode === 'list' ? { bankAccounts: BANKS.concat([account]) } : undefined;
+    LG().matchAll(items, deps, dopts).forEach((s, i) => {
+      const { row, ask } = items[i];
+      if (s.kind === 'merge') { info.verified++; merged.push(s); return; }
+      if (s.kind === 'ambiguous') { info.ask++; questions.push({ kind: 'match', row, s }); return; }
+      if (ask === 'self_transfer_target' || ask === 'self_transfer_source') { info.ask++; questions.push({ kind: ask, row }); return; }
+      if (ask === 'income_type') info.ask++;
+      info.fresh++;
+      toWrite.push({ row, ask });
+    });
+    return { info, toWrite, merged, questions, unreadable };
+  }
 
-    if (mode === 'mutasi') {
-      if (info.to) deps.store.setState('last_verified_' + account, info.to);
+  /** Carry out plan() and report. base.many (PDF): only the first questions are sent, the rest wait in /review. */
+  function processDoc(doc, account, msg, deps, base, mode) {
+    const { info, toWrite, merged, questions, unreadable } = plan(doc, account, msg, deps, base, mode);
+    const o = LG().opts(deps.store.context(), D().ymd(deps.now()));
+    // Rows first: if the run dies halfway, sending the file again recognises them.
+    const written = toWrite.length ? deps.store.appendTransactions(toWrite.map((x) => x.row)) : [];
+    const patches = merged.filter((s) => Object.keys(s.patch).length).map((s) => ({ id: s.row.id, patch: s.patch }));
+    if (patches.length) deps.store.updateTransactions(patches);
+    written.forEach((w, i) => { if (toWrite[i].ask === 'income_type') questions.push({ kind: 'income_type', row: w }); });
+
+    if (mode === 'photo') {
+      if (written.length) deps.tg.send(msg.chat_id, MSG().confirmCard(written, o));
+      merged.forEach((s) => deps.tg.send(msg.chat_id, MSG().mergedCard(s.row, o)));
+      if (!written.length && !merged.length && !questions.length) deps.tg.send(msg.chat_id, MSG().notTransaction());
+    } else {
+      // Catching up on an old month must not move "verified until" back.
+      const key = 'last_verified_' + account;
+      if (mode === 'mutasi' && info.to && !(String(deps.store.context().state[key] || '') > info.to)) deps.store.setState(key, info.to);
       deps.tg.send(msg.chat_id, MSG().mutasiSummary(info, written.slice(0, MAX_ROWS_PER_CARD), o));
       for (let i = MAX_ROWS_PER_CARD; i < written.length; i += MAX_ROWS_PER_CARD) deps.tg.send(msg.chat_id, MSG().mutasiRows(written.slice(i, i + MAX_ROWS_PER_CARD), o));
-    } else {
-      if (written.length) deps.tg.send(msg.chat_id, MSG().confirmCard(written, o));
-      merged.forEach((r) => deps.tg.send(msg.chat_id, MSG().mergedCard(r, o)));
-      if (!written.length && !merged.length && !questions.length) deps.tg.send(msg.chat_id, MSG().notTransaction());
     }
-    questions.forEach((q) => ask_(q, msg.chat_id, deps, o));
+    const now = base.many ? MAX_QUESTIONS : questions.length;
+    questions.slice(0, now).forEach((q) => ask_(q, msg.chat_id, deps, o));
+    // Income rows are already written with a flag that /review lists, so only the others need a Pending.
+    questions.slice(now).filter((q) => q.kind !== 'income_type').forEach((q) => ask_(q, msg.chat_id, deps, o, false));
+    if (questions.length > now) deps.tg.send(msg.chat_id, MSG().moreInReview(questions.length - now));
     unreadable.slice(0, MAX_UNREADABLE_CARDS).forEach((raw) => {
       LG().ask('unreadable_row', { raw: String(raw || '').slice(0, 80), account }, msg.chat_id, deps, (pid) => MSG().unreadableRow(pid, raw, account));
     });
     return { info, written };
   }
 
-  function ask_(q, chatId, deps, o) {
+  function ask_(q, chatId, deps, o, sendOpts) {
     if (q.kind === 'match') {
       const m = LG().question(q.s, o);
-      LG().ask(m.kind, m.payload, chatId, deps, m.card);
+      LG().ask(m.kind, m.payload, chatId, deps, m.card, sendOpts);
     } else if (q.kind === 'income_type') {
-      LG().ask('income_type', { txn_id: q.row.id, sender: q.row.merchant || '' }, chatId, deps, (pid) => MSG().incomeType(pid, q.row));
+      LG().ask('income_type', { txn_id: q.row.id, sender: q.row.merchant || '' }, chatId, deps, (pid) => MSG().incomeType(pid, q.row), sendOpts);
     } else {
-      ST().ask(q.row, q.kind === 'self_transfer_source' ? 'from' : 'to', chatId, deps);
+      ST().ask(q.row, q.kind === 'self_transfer_source' ? 'from' : 'to', chatId, deps, sendOpts);
     }
   }
 
@@ -138,7 +161,7 @@ const Mutasi = (() => {
     if (before.length >= 1) deps.store.upsertRule({ pattern, match: 'exact', category_id: cat, nature: '', source: 'correction', now: D().iso(deps.now()) });
   }
 
-  return { handle, processDoc, answer, dateOf };
+  return { handle, plan, processDoc, answer, dateOf };
 })();
 
 if (typeof module !== 'undefined') module.exports = { Mutasi };

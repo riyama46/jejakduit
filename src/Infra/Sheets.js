@@ -49,20 +49,23 @@ const Sheets = (() => {
     if (short > 0) sh.insertRowsAfter(sh.getMaxRows(), short + 200);
     sh.getRange(first, 1, values.length, hs.length).setNumberFormats(values.map((r) => r.map(format_))).setValues(values);
   }
-  /** Set fields on the row whose keyCol == key (re-reads, so manual edits are respected). */
-  function updateBy(name, keyCol, key, patch) {
+  /** Set fields on the rows whose keyCol == key (re-reads, so manual edits are respected). list = [{key, patch}]; @return the rows, null where missing */
+  function updateMany(name, keyCol, list) {
     const rows = readAll(name);
-    const row = rows.find((r) => String(r[keyCol]) === String(key));
-    if (!row) return null;
     const sh = sheet_(name);
     const hs = headers(name);
-    Object.keys(patch).forEach((k) => {
-      const c = hs.indexOf(k);
-      if (c < 0) return;
-      const v = toCell_(patch[k]);
-      sh.getRange(row._row, c + 1).setNumberFormat(format_(v)).setValue(v);
+    return list.map(({ key, patch }) => {
+      const row = rows.find((r) => String(r[keyCol]) === String(key));
+      if (!row) return null;
+      Object.keys(patch).forEach((k) => {
+        const c = hs.indexOf(k);
+        if (c < 0) return;
+        const v = toCell_(patch[k]);
+        sh.getRange(row._row, c + 1).setNumberFormat(format_(v)).setValue(v);
+      });
+      return Object.assign(row, patch);
     });
-    return Object.assign(row, patch);
   }
-  return { headers, readAll, append, updateBy };
+  const updateBy = (name, keyCol, key, patch) => updateMany(name, keyCol, [{ key, patch }])[0];
+  return { headers, readAll, append, updateBy, updateMany };
 })();

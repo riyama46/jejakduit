@@ -7,6 +7,7 @@ const Review = (() => {
   const MSG = () => (typeof Messages !== 'undefined' ? Messages : require('../Messages.js').Messages);
   const LG = () => (typeof Ledger !== 'undefined' ? Ledger : require('./Ledger.js').Ledger);
   const D = () => (typeof DateWib !== 'undefined' ? DateWib : require('../Core/DateWib.js').DateWib);
+  const PDF = () => (typeof PdfEntry !== 'undefined' ? PdfEntry : require('./PdfEntry.js').PdfEntry);
   const MAX_CARDS = 8;
   /** Flags that mean "already checked", not "needs a look". */
   const DONE_FLAGS = ['amount_checked'];
@@ -34,6 +35,7 @@ const Review = (() => {
       }
       case 'bill_match': return c && pl.other ? M.billMatch(p.id, pl, o.today) : null;
       case 'recurring_due': return c ? M.billDue(p.id, c, o.today) : null;
+      case 'pdf_account': case 'pdf_import': return PDF().reviewCard(p, deps);
       case 'mutasi_account': return M.mutasiAccount(p.id, pl.options || []);
       case 'unreadable_row': return M.unreadableRow(p.id, pl.raw, pl.account);
       case 'cash_big_diff': return M.cashBigDiff(p.id, pl.amount);

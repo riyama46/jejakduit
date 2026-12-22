@@ -4,7 +4,7 @@
  */
 const Health = (() => {
   const DAY = 86400000;
-  const KNOWN_SOURCES = ['text', 'voice', 'photo', 'statement', 'email', 'adjustment', 'recurring'];
+  const KNOWN_SOURCES = ['text', 'voice', 'photo', 'statement', 'email', 'adjustment', 'recurring', 'pdf'];
   const ms_ = (v) => (v instanceof Date ? v.getTime() : Date.parse(String(v || '')));
 
   /**

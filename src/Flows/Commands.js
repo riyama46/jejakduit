@@ -1,4 +1,4 @@
-/** Flow Commands (APP_FLOW): /start, /help, /undo, /last, /balance, /summary, /report, /bills, /review, /cash. */
+/** Flow Commands (APP_FLOW): /start, /help, /undo, /last, /balance, /summary, /report, /bills, /review, /cash, /email. */
 const Commands = (() => {
   const MSG = () => (typeof Messages !== 'undefined' ? Messages : require('../Messages.js').Messages);
   const UNDO = () => (typeof Undo !== 'undefined' ? Undo : require('./Undo.js').Undo);
@@ -6,6 +6,7 @@ const Commands = (() => {
   const CC = () => (typeof CashCheck !== 'undefined' ? CashCheck : require('./CashCheck.js').CashCheck);
   const RB = () => (typeof RecurringBills !== 'undefined' ? RecurringBills : require('./RecurringBills.js').RecurringBills);
   const MR = () => (typeof MonthlyReport !== 'undefined' ? MonthlyReport : require('./MonthlyReport.js').MonthlyReport);
+  const EI = () => (typeof EmailIngest !== 'undefined' ? EmailIngest : require('./EmailIngest.js').EmailIngest);
   const RP = () => (typeof Report !== 'undefined' ? Report : require('../Core/Report.js').Report);
   const LG = () => (typeof Ledger !== 'undefined' ? Ledger : require('./Ledger.js').Ledger);
   const D = () => (typeof DateWib !== 'undefined' ? DateWib : require('../Core/DateWib.js').DateWib);
@@ -56,6 +57,8 @@ const Commands = (() => {
       return RB().command(msg, deps);
     } else if (cmd === 'review') {
       return RV().command(msg, deps);
+    } else if (cmd === 'email') {
+      return EI().command(msg, deps);
     } else if (cmd === 'cash') {
       return CC().command(msg, deps);
     } else {

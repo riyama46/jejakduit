@@ -46,6 +46,8 @@ const Dedup = (() => {
     const matches = ok.filter((r) => {
       if (Number(r.amount) !== Number(c.amount)) return false;
       if (dayDiff_(ymd_(r.txn_date), cDate) > tol) return false;
+      // Two statement lines on different days are two transactions; ±1 day is for email and typed rows.
+      if (c.source === 'statement' && ymd_(r.txn_date) !== cDate && (r.source === 'statement' || r.verified_by === 'mutasi')) return false;
       if (c.ref_no && r.ref_no && String(r.ref_no) !== String(c.ref_no)) return false;
       return sides.some((acc) => directionOn_(r, acc) !== null);
     });
@@ -54,6 +56,37 @@ const Dedup = (() => {
     const dir = directionOn_(matches[0], c.account);
     if (dir && dir !== cDir) return { kind: 'ambiguous', matches };
     return { kind: 'merge', matches };
+  }
+
+  /**
+   * All lines of one document at once, so that one row is never the answer to two lines: a statement with
+   * two Rp18.000 on a day and one of them recorded gives one merge and one new row.
+   * @return {{kind, matches, bill?}[]} same order as cands
+   */
+  function matchLines(cands, rows, opts) {
+    const banks = (opts && opts.bankAccounts) || BANK_ACCOUNTS;
+    const out = cands.map(() => null);
+    const taken = {};
+    const free = () => (rows || []).filter((r) => !taken[r.id]);
+    const take = (i, res) => { out[i] = res; if (res.kind === 'merge') taken[res.matches[0].id] = true; };
+    const dirOf = (c) => c.direction || (c.type === 'income' ? 'in' : 'out');
+    // Same reference first, then same day + amount + direction when every such row has its own line.
+    cands.forEach((c, i) => {
+      const hit = c.ref_no && free().find((r) => r.status === 'ok' && String(r.ref_no || '') === String(c.ref_no));
+      if (hit) take(i, { kind: 'merge', matches: [hit] });
+    });
+    const groups = {};
+    cands.forEach((c, i) => {
+      if (!out[i] && banks.indexOf(c.account) >= 0) { const k = [c.account, ymd_(c.txn_date), dirOf(c), Number(c.amount)].join('|'); (groups[k] = groups[k] || []).push(i); }
+    });
+    Object.keys(groups).forEach((k) => {
+      const c = cands[groups[k][0]];
+      if (groups[k].some((i) => cands[i].ref_no)) return;
+      const same = free().filter((r) => r.status === 'ok' && Number(r.amount) === Number(c.amount) && ymd_(r.txn_date) === ymd_(c.txn_date) && directionOn_(r, c.account) === dirOf(c));
+      if (same.length <= groups[k].length) same.forEach((r, n) => take(groups[k][n], { kind: 'merge', matches: [r] }));
+    });
+    cands.forEach((c, i) => { if (!out[i]) take(i, findMatches(c, free(), opts)); });
+    return out;
   }
 
   /** A bill written on its due date and not seen by the bank yet may show up some days off (DEC-010). */
@@ -96,7 +129,7 @@ const Dedup = (() => {
     return (rows || []).some((r) => r.status !== 'void' && r.batch_id === 'S' + fileUniqueId);
   }
 
-  return { findMatches, mergePatch, samePhoto, BANK_ACCOUNTS };
+  return { findMatches, matchLines, mergePatch, samePhoto, BANK_ACCOUNTS };
 })();
 
 if (typeof module !== 'undefined') module.exports = { Dedup };
