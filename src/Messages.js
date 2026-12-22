@@ -312,7 +312,7 @@ const Messages = (() => {
   function setupChecks(s) {
     return [
       { label: 'email BCA', ok: s.email, fix: 'belum ada email transaksi BCA yang masuk. Pastikan notifikasi email myBCA dikirim ke Gmail ini.' },
-      { label: 'nama pemilik', ok: s.owner, fix: 'isi owner_name_patterns di tab State, misal ["BUDI CONTOH","BUDI C.*"].' },
+      { label: 'nama pemilik', ok: s.owner, fix: 'terisi sendiri dari email bank waktu setup. Kalau belum ada email bank, jalankan setup lagi nanti.' },
       { label: 'akun Jago', ok: s.jago, fix: 'tambah baris Jago di tab Accounts (opening_balance dan opening_date dari aplikasi Jago).' },
     ];
   }

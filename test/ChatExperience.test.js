@@ -160,6 +160,17 @@ describe('editing cards', () => {
   });
 });
 
+describe('learning from typed corrections (beyond spec v1.0)', () => {
+  it('a corrected typed entry is right the next time', () => {
+    const h = chat();
+    h.say('tuku 18rb cash');
+    h.tap(101, 'Pilih kategori'); h.tap(101, 'Living'); h.tap(101, 'Food');
+    expect(h.shown[101].text).toMatch(/Oke, Tuku → Food\. Lain kali otomatis\.$/);
+    h.say('tuku 25rb cash');
+    expect(h.tx[1].category_id).toBe('food');
+  });
+});
+
 describe('quick and honest replies', () => {
   it('text without any number answers at once, without AI', () => {
     const h = chat();

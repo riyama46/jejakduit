@@ -47,7 +47,7 @@ describe('CategoryLearn (tombol Kategori)', () => {
     const kb = [[{ callback_data: 'c|T0001' }], [{ callback_data: 'c|T0003' }]];
     tap(h, 'c|T0003', kb);
     tap(h, 'cs|T0003|others', [[{ callback_data: 'cs|T0003|others' }]]);
-    expect(lastEdit(h).text).toBe('Dicatat 2 transaksi:\n− Rp18.000 Kopi · BCA · Food\n− Rp5.000 Parkir · BCA · Others');
+    expect(lastEdit(h).text).toBe('Dicatat 2 transaksi:\n− Rp18.000 Kopi · BCA · Food\n− Rp5.000 Parkir · BCA · Others\nOke, Parkir → Others. Lain kali otomatis.');
   });
   it('inactive category cannot be picked', () => {
     const h = setup([Object.assign({}, kopi, { type: 'income', category_id: 'income-others' })]);

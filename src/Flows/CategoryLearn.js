@@ -6,6 +6,7 @@ const CategoryLearn = (() => {
   const MSG = () => (typeof Messages !== 'undefined' ? Messages : require('../Messages.js').Messages);
   const CARDS = () => (typeof Cards !== 'undefined' ? Cards : require('./Cards.js').Cards);
   const MER = () => (typeof Merchant !== 'undefined' ? Merchant : require('../Core/Merchant.js').Merchant);
+  const FM = () => (typeof Fmt !== 'undefined' ? Fmt : require('../Fmt.js').Fmt);
   const D = () => (typeof DateWib !== 'undefined' ? DateWib : require('../Core/DateWib.js').DateWib);
   const GROUP_ORDER = ['Living', 'Transport', 'Lifestyle', 'Personal', 'Growth', 'Other', 'System', 'Income'];
 
@@ -36,11 +37,13 @@ const CategoryLearn = (() => {
       if (!row.nature && cat.default_nature) patch.nature = cat.default_nature;
       deps.store.updateTransaction(id, patch);
       let note = '';
-      if (row.merchant) {
-        const pattern = MER().normalize(row.merchant);
+      // Typed and spoken entries have no merchant: learn from the words Pal used ("kopi tuku").
+      const name = row.merchant || (['text', 'voice'].indexOf(row.source) >= 0 ? FM().cap(row.note) : '');
+      if (name) {
+        const pattern = MER().normalize(name);
         if (pattern) {
           deps.store.upsertRule({ pattern, match: 'exact', category_id: cat.id, nature: patch.nature || row.nature || '', source: 'correction', now: D().iso(deps.now()) });
-          note = MSG().ruleLearned(row.merchant, cat.name);
+          note = MSG().ruleLearned(name, cat.name);
         }
       }
       CARDS().restore(cb, id, deps, note);
