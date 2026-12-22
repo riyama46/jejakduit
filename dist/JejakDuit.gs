@@ -150,7 +150,7 @@ const Categorize = (() => {
     if (cat.type === 'both') return true;
     return cat.type === (type === 'income' ? 'income' : 'expense');
   }
-  const words_ = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  const words_ = (s) => String(s || '').toLowerCase().replace(/['’`]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
 
   function byRule_(key, rules) {
     if (!key) return null;
