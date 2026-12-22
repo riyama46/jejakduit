@@ -4,7 +4,7 @@ Bot Telegram pencatat keuangan pribadi Pal. Google Apps Script (V8) bound ke She
 
 ## Specs (source of truth)
 - Current: docs/specs/ (check each file's `version` and `status: current`)
-- Active change: none
+- Active change: docs/changes/v1.1.0-recurring-monthly-report/CHANGE.md
   → Implement ONLY what the active change describes. Where it conflicts with docs/specs, the change wins.
 - docs/changes/archive/ is history only — never use it as requirements.
 - Versions: PATCH = fix/tidy (builder directly) · MINOR = something new · MAJOR = direction/structure change. MINOR/MAJOR are planned as a CHANGE.md first.
