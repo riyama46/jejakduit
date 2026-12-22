@@ -22,7 +22,7 @@ const Ledger = (() => {
    */
   function settle(row, deps, probe) {
     const p = Object.assign({}, row, probe || {});
-    const recent = deps.store.transactionsSince(D().addDays(String(p.txn_date).slice(0, 10), -2));
+    const recent = deps.store.transactionsSince(D().addDays(String(p.txn_date).slice(0, 10), -6));
     const res = DD().findMatches(p, recent);
     if (res.kind === 'merge') {
       const target = Object.assign({}, res.matches[0]); // copy: "before" must survive the update
@@ -30,7 +30,16 @@ const Ledger = (() => {
       if (Object.keys(patch).length) deps.store.updateTransaction(target.id, patch);
       return { kind: 'merge', row: Object.assign({}, target, patch), patch, before: target };
     }
-    return { kind: res.kind, row, matches: res.matches };
+    return { kind: res.kind, row, matches: res.matches, bill: res.bill };
+  }
+
+  /** The question for an ambiguous settle() result: which one is it, or "is this that bill?". @return {{kind, payload, card:function(string)}} */
+  function question(s, o) {
+    if (s.bill) {
+      const payload = { side: 'bank', candidate: s.row, txn_id: s.matches[0].id, other: s.matches[0] };
+      return { kind: 'bill_match', payload, card: (pid) => MSG().billMatch(pid, payload, o.today) };
+    }
+    return { kind: 'possible_duplicate', payload: { candidate: s.row, match_ids: s.matches.map((m) => m.id) }, card: (pid) => MSG().possibleDuplicate(pid, s.row, s.matches, o) };
   }
 
   /**
@@ -59,7 +68,7 @@ const Ledger = (() => {
     return pid;
   }
 
-  return { parseJson, opts, settle, mergedCard, ask };
+  return { parseJson, opts, settle, question, mergedCard, ask };
 })();
 
 if (typeof module !== 'undefined') module.exports = { Ledger };

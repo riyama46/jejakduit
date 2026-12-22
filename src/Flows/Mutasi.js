@@ -67,7 +67,7 @@ const Mutasi = (() => {
       const probe = { account, type: t.direction === 'in' ? 'income' : 'expense', direction: t.direction, to_account: '' };
       const s = LG().settle(row, deps, probe);
       if (s.kind === 'merge') { info.verified++; merged.push(s.row); return; }
-      if (s.kind === 'ambiguous') { info.ask++; questions.push({ kind: 'possible_duplicate', row, matches: s.matches }); return; }
+      if (s.kind === 'ambiguous') { info.ask++; questions.push({ kind: 'match', row, s }); return; }
       if (c.ask === 'self_transfer_target' || c.ask === 'self_transfer_source') { info.ask++; questions.push({ kind: c.ask, row }); return; }
       toWrite.push({ row, ask: c.ask });
     });
@@ -93,8 +93,9 @@ const Mutasi = (() => {
   }
 
   function ask_(q, chatId, deps, o) {
-    if (q.kind === 'possible_duplicate') {
-      LG().ask('possible_duplicate', { candidate: q.row, match_ids: q.matches.map((m) => m.id) }, chatId, deps, (pid) => MSG().possibleDuplicate(pid, q.row, q.matches, o));
+    if (q.kind === 'match') {
+      const m = LG().question(q.s, o);
+      LG().ask(m.kind, m.payload, chatId, deps, m.card);
     } else if (q.kind === 'income_type') {
       LG().ask('income_type', { txn_id: q.row.id, sender: q.row.merchant || '' }, chatId, deps, (pid) => MSG().incomeType(pid, q.row));
     } else {

@@ -50,8 +50,8 @@ const EmailIngest = (() => {
           else if (s.kind === 'ambiguous') {
             out.asked++;
             const o = LG().opts(ctx, D().ymd(deps.now()));
-            LG().ask('possible_duplicate', { candidate: row, match_ids: s.matches.map((x) => x.id) }, chatId, deps,
-              (pid) => MSG().possibleDuplicate(pid, row, s.matches, o), SILENT);
+            const q = LG().question(s, o);
+            LG().ask(q.kind, q.payload, chatId, deps, q.card, SILENT);
           } else toWrite.push(row);
         });
         if (c.ask) { out.asked++; ST().ask(c.ask.row, 'to', chatId, deps, SILENT); }

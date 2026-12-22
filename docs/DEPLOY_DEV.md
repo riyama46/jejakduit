@@ -15,11 +15,11 @@ Sheet Dev: **JejakDuit - Dev** (salinan "AI Expense Logger - Ledger"). Sheet pro
 
 Selesai kalau bot mengirim pesan bantuan di Telegram. Kalau ada yang salah, dialognya bilang apa yang perlu diperbaiki, dan isian yang sudah tersimpan tidak perlu diketik lagi.
 
-Yang diurus otomatis: WEBHOOK_KEY, chat id, tab dan kolom baru, webhook, menu perintah, label Gmail, semua jadwal (email 15 menit, cek kesehatan 09:00, nudge cash 21:00, rekap Minggu 20:00), dan nama pemilik rekening (dibaca dari sapaan di email bank, disimpan di tab State baris `owner_name_patterns`, bisa kamu ubah).
+Yang diurus otomatis: WEBHOOK_KEY, chat id, tab dan kolom baru, webhook, menu perintah, label Gmail, semua jadwal (email 15 menit, cek kesehatan 09:00, tagihan rutin 07:00, laporan bulanan tanggal 1 08:00, nudge cash 21:00, rekap Minggu 20:00), dan nama pemilik rekening (dibaca dari sapaan di email bank, disimpan di tab State baris `owner_name_patterns`, bisa kamu ubah).
 
 ## Coba
 
-`kopi 18rb` · `parkir 5rb, makan siang 30rb bni` · `potong rambut 59` · tombol Kategori/Akun/Undo · `/last` · `/balance` · `/summary` · `/review` · `/cash 150rb`. Lalu voice note, foto struk, dan screenshot mutasi. Email BCA/BNI 7 hari terakhir masuk sendiri dalam 15 menit pertama.
+`kopi 18rb` · `parkir 5rb, makan siang 30rb bni` · `potong rambut 59` · tombol Kategori/Akun/Undo · `/last` · `/balance` · `/summary` · `/report` · `/bills` · `/review` · `/cash 150rb`. Lalu voice note, foto struk, dan screenshot mutasi. Email BCA/BNI 7 hari terakhir masuk sendiri dalam 15 menit pertama.
 
 Coba juga ngobrol biasa: `yang tadi harusnya 25rb` · `hapus yang parkir` · `minggu ini habis berapa buat makan?` · `kalau bulan lalu?`
 

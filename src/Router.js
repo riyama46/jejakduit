@@ -16,6 +16,7 @@ const Router = (() => {
   const NC = () => (typeof NudgeCash !== 'undefined' ? NudgeCash : require('./Flows/NudgeCash.js').NudgeCash);
   const MUT = () => (typeof Mutasi !== 'undefined' ? Mutasi : require('./Flows/Mutasi.js').Mutasi);
   const CC = () => (typeof CashCheck !== 'undefined' ? CashCheck : require('./Flows/CashCheck.js').CashCheck);
+  const RB = () => (typeof RecurringBills !== 'undefined' ? RecurringBills : require('./Flows/RecurringBills.js').RecurringBills);
   const AS = () => (typeof Assistant !== 'undefined' ? Assistant : require('./Flows/Assistant.js').Assistant);
   const RV = () => (typeof Review !== 'undefined' ? Review : require('./Flows/Review.js').Review);
   const D = () => (typeof DateWib !== 'undefined' ? DateWib : require('./Core/DateWib.js').DateWib);
@@ -83,7 +84,7 @@ const Router = (() => {
   }
 
   /** Flows that answer QuestionCards (Pending), each returns false for kinds it does not own. */
-  function answerers_() { return [AS(), TE(), ST(), PE(), MUT(), NC(), CC()]; }
+  function answerers_() { return [AS(), TE(), ST(), PE(), MUT(), NC(), CC(), RB()]; }
 
   function callback_(cq, deps) {
     const parts = String(cq.data || '').split('|');

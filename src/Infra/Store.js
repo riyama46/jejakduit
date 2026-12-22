@@ -79,6 +79,9 @@ const Store = (() => {
       return { bank: String(r.message || '').split(' ')[0], subject: c.subject || '', at: String(r.at) };
     });
   }
+  /** Recurring tab (bills). The bot only writes last_run and amount. */
+  function recurring() { return Sheets.readAll('Recurring'); }
+  function updateRecurring(id, patch) { Lock.withLock(() => Sheets.updateBy('Recurring', 'id', id, patch)); }
   function getPending(id) { return Sheets.readAll('Pending').find((r) => r.id === id) || null; }
   function setPendingMessage(id, mid) { Lock.withLock(() => Sheets.updateBy('Pending', 'id', id, { tg_message_id: mid })); }
   function resolvePending(id, answer) {
@@ -121,6 +124,6 @@ const Store = (() => {
   return {
     rememberAsk, recallAsk, upsertRule, markVoided, canRestore, rememberCard, cardIds,
     context, setState, bumpCounter, transactionsSince, getTransaction, appendTransactions, updateTransaction,
-    addPending, getPending, pendingByKind, openPending, expirePending, errorsSince, balances, unparsedEmails, setPendingMessage, resolvePending, logError, inboxSeen, inboxStart, inboxFinish,
+    recurring, updateRecurring, addPending, getPending, pendingByKind, openPending, expirePending, errorsSince, balances, unparsedEmails, setPendingMessage, resolvePending, logError, inboxSeen, inboxStart, inboxFinish,
   };
 })();

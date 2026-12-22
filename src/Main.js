@@ -29,6 +29,10 @@ function runJob_(name, flow) {
 function weeklyRecap() { return runJob_('weeklyRecap', WeeklyRecap); }
 /** Job: daily 09:00 WIB. */
 function healthCheck() { return runJob_('healthCheck', HealthCheck); }
+/** Job: daily 07:00 WIB. Bills from the Recurring tab. */
+function recurringBills() { return runJob_('recurringBills', RecurringBills); }
+/** Job: 1st of the month 08:00 WIB, report on the month before. */
+function monthlyReport() { return runJob_('monthlyReport', MonthlyReport); }
 /** Job: daily 21:00 WIB (also the Monday recap reminder). */
 function nudgeCash() { return runJob_('nudgeCash', NudgeCash); }
 

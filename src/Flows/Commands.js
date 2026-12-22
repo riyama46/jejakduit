@@ -1,9 +1,11 @@
-/** Flow Commands (APP_FLOW): /start, /help, /undo, /last, /balance, /summary, /review, /cash. */
+/** Flow Commands (APP_FLOW): /start, /help, /undo, /last, /balance, /summary, /report, /bills, /review, /cash. */
 const Commands = (() => {
   const MSG = () => (typeof Messages !== 'undefined' ? Messages : require('../Messages.js').Messages);
   const UNDO = () => (typeof Undo !== 'undefined' ? Undo : require('./Undo.js').Undo);
   const RV = () => (typeof Review !== 'undefined' ? Review : require('./Review.js').Review);
   const CC = () => (typeof CashCheck !== 'undefined' ? CashCheck : require('./CashCheck.js').CashCheck);
+  const RB = () => (typeof RecurringBills !== 'undefined' ? RecurringBills : require('./RecurringBills.js').RecurringBills);
+  const MR = () => (typeof MonthlyReport !== 'undefined' ? MonthlyReport : require('./MonthlyReport.js').MonthlyReport);
   const RP = () => (typeof Report !== 'undefined' ? Report : require('../Core/Report.js').Report);
   const LG = () => (typeof Ledger !== 'undefined' ? Ledger : require('./Ledger.js').Ledger);
   const D = () => (typeof DateWib !== 'undefined' ? DateWib : require('../Core/DateWib.js').DateWib);
@@ -21,6 +23,7 @@ const Commands = (() => {
   const WORDS = {
     saldo: 'balance', 'cek saldo': 'balance', undo: 'undo', batal: 'undo', batalin: 'undo', batalkan: 'undo',
     rekap: 'summary', ringkasan: 'summary', help: 'help', bantuan: 'help', menu: 'help', 'cek cash': 'cash', 'cek dompet': 'cash',
+    laporan: 'report', 'laporan bulanan': 'report', 'laporan bulan lalu': 'report', 'laporan bulan ini': 'report bulan ini', tagihan: 'bills', 'tagihan rutin': 'bills',
   };
   /** "Saldo?" -> "/balance"; null when the text is not one of the words above. */
   function fromWords(text) {
@@ -47,6 +50,10 @@ const Commands = (() => {
       deps.tg.send(msg.chat_id, MSG().balanceCard(RP().balances(deps.store.balances())));
     } else if (cmd === 'summary') {
       return summary_(msg, deps);
+    } else if (cmd === 'report') {
+      return MR().command(msg, deps);
+    } else if (cmd === 'bills') {
+      return RB().command(msg, deps);
     } else if (cmd === 'review') {
       return RV().command(msg, deps);
     } else if (cmd === 'cash') {

@@ -102,8 +102,9 @@ const PhotoEntry = (() => {
     let card; let pid;
     if (s.kind === 'merge') card = LG().mergedCard(s, row, deps, o);
     else if (s.kind === 'ambiguous') {
-      pid = deps.store.addPending({ kind: 'possible_duplicate', payload_json: JSON.stringify({ candidate: row, match_ids: s.matches.map((m) => m.id) }), created_at: D().iso(deps.now()) });
-      card = MSG().possibleDuplicate(pid, row, s.matches, o);
+      const q = LG().question(s, o);
+      pid = deps.store.addPending({ kind: q.kind, payload_json: JSON.stringify(q.payload), created_at: D().iso(deps.now()) });
+      card = q.card(pid);
     } else card = MSG().confirmCard(deps.store.appendTransactions([row]), o);
     return { card: MSG().withHeading(heading, card), pid };
   }

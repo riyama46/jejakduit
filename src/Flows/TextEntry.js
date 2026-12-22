@@ -132,10 +132,10 @@ const TextEntry = (() => {
       const c = buildCandidate_(item, msg, ctx, deps.now());
       if (c.question === 'date_unclear') { deps.tg.send(msg.chat_id, MSG().dateUnclear(c.desc)); return; }
       if (item.ewallet) { askEwallet_(c.row, item.ewallet, msg, deps); return; }
-      if (c.suspicious) { ask_('amount_suspicious', c.row, [], msg, deps, opts, parsed.items.length > 1); return; }
+      if (c.suspicious) { askAmount_(c.row, msg, deps, parsed.items.length > 1); return; }
       const s = settle_(c.row, deps);
       if (s.kind === 'merge') deps.tg.send(msg.chat_id, LG().mergedCard(s, c.row, deps, opts));
-      else if (s.kind === 'ambiguous') ask_('possible_duplicate', c.row, s.matches, msg, deps, opts);
+      else if (s.kind === 'ambiguous') askMatch_(s, msg, deps, opts);
       else toWrite.push(c.row);
     });
     if (toWrite.length) {
@@ -167,10 +167,12 @@ const TextEntry = (() => {
     LG().ask('ewallet_receipt', { candidate: row, wallet, typed: true, update_id: msg.update_id }, msg.chat_id, deps, (pid) => MSG().ewalletEntry(pid, wallet, row.note, row.amount));
   }
 
-  function ask_(kind, row, matches, msg, deps, opts, named) {
-    const payload = { candidate: row, match_ids: matches.map((m) => m.id) };
-    LG().ask(kind, payload, msg.chat_id, deps, (pid) => (kind === 'amount_suspicious'
-      ? MSG().amountSuspicious(pid, row.amount, named ? row.note : '') : MSG().possibleDuplicate(pid, row, matches, opts)));
+  function askAmount_(row, msg, deps, named) {
+    LG().ask('amount_suspicious', { candidate: row }, msg.chat_id, deps, (pid) => MSG().amountSuspicious(pid, row.amount, named ? row.note : ''));
+  }
+  function askMatch_(s, msg, deps, opts) {
+    const q = LG().question(s, opts);
+    LG().ask(q.kind, q.payload, msg.chat_id, deps, q.card);
   }
 
   /**
@@ -195,7 +197,7 @@ const TextEntry = (() => {
         else if (s.kind === 'ambiguous') {
           deps.store.resolvePending(pending.id, String(option));
           deps.tg.answerCallback(cb.callback_id, '');
-          ask_('possible_duplicate', row, s.matches, cb, deps, opts);
+          askMatch_(s, cb, deps, opts);
           return true;
         } else card = MSG().confirmCard(deps.store.appendTransactions([row]), opts);
       }
@@ -232,7 +234,7 @@ const TextEntry = (() => {
     return true;
   }
 
-  return { handle, answer, ask: ask_ };
+  return { handle, answer };
 })();
 
 if (typeof module !== 'undefined') module.exports = { TextEntry };
