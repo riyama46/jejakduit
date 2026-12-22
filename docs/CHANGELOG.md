@@ -9,6 +9,8 @@ Semua di bawah ini sudah ada di main, tapi belum dipasang dan belum dirilis.
 - PDF (v1.2.0): mutasi/e-statement, daftar belanja, invoice, dan bukti transfer. Bot menampilkan ringkasan dan mencocokkan totalnya dulu; baru dicatat setelah [Catat].
 - `/email 30 nov` (v1.2.0): tarik email bank yang lebih lama dari 7 hari.
 ### Fixed
+- Email BCA: semua email asli gagal dibaca karena tiap sel tabelnya di baris sendiri. Email 7 hari terakhir dibaca ulang otomatis setelah update.
+- Nama pemilik rekening yang kehilangan spasi ("BUDICONTOH PRATAMA") tetap dikenali, jadi transfer ke rekening sendiri tidak dihitung pengeluaran.
 - Mutasi: dua baris bernominal sama di hari yang sama tidak lagi digabung ke satu catatan, dan baris mutasi kemarin tidak dianggap sama dengan baris hari ini.
 - Mutasi bulan lama tidak memundurkan tanggal "mutasi terakhir" di rekap.
 ### Added (v1.1.0 dan sebelumnya)

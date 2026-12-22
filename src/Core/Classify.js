@@ -38,12 +38,15 @@ const Classify = (() => {
     return [words.join(' '), `(?:[A-Z] )?${masked}${rest}`];
   }
 
+  /** Banks sometimes drop a space in a name ("BUDICONTOH PRATAMA"): each space in a pattern is optional. */
+  const loose_ = (p) => String(p).replace(/ (?![+*?{])/g, ' ?');
+
   /** True when name fully matches one of Pal's name patterns (case-insensitive, bank masking allowed by the pattern). */
   function isOwner(name, patterns) {
     const n = String(name || '').replace(/\s+/g, ' ').trim();
     if (!n) return false;
     return (patterns || []).some((p) => {
-      try { return new RegExp('^(?:' + p + ')$', 'i').test(n); } catch (e) { return false; }
+      try { return new RegExp('^(?:' + loose_(p) + ')$', 'i').test(n); } catch (e) { return false; }
     });
   }
 
@@ -51,7 +54,7 @@ const Classify = (() => {
   function mentionsOwner(text, patterns) {
     const t = String(text || '').replace(/\s+/g, ' ');
     return (patterns || []).some((p) => {
-      try { return new RegExp('(?:^|[^A-Z])(?:' + p + ')(?:$|[^A-Z])', 'i').test(t); } catch (e) { return false; }
+      try { return new RegExp('(?:^|[^A-Z])(?:' + loose_(p) + ')(?:$|[^A-Z])', 'i').test(t); } catch (e) { return false; }
     });
   }
 

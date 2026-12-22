@@ -23,6 +23,7 @@ const EmailParse = (() => {
     let s = String(body || '');
     if (/<[a-z][\s\S]*>/i.test(s)) {
       s = s.replace(/<(head|style|script)[\s\S]*?<\/\1>/gi, '')
+        .replace(/\s+/g, ' ') // line breaks in the source mean nothing: BCA puts every cell on its own line
         .replace(/<\/?(tr|table|tbody|p|div|br)\b[^>]*>/gi, '\n')
         .replace(/<\/t[dh]>/gi, ' | ')
         .replace(/<[^>]+>/g, '');

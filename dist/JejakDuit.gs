@@ -280,12 +280,15 @@ const Classify = (() => {
     return [words.join(' '), `(?:[A-Z] )?${masked}${rest}`];
   }
 
+  /** Banks sometimes drop a space in a name ("BUDICONTOH PRATAMA"): each space in a pattern is optional. */
+  const loose_ = (p) => String(p).replace(/ (?![+*?{])/g, ' ?');
+
   /** True when name fully matches one of Pal's name patterns (case-insensitive, bank masking allowed by the pattern). */
   function isOwner(name, patterns) {
     const n = String(name || '').replace(/\s+/g, ' ').trim();
     if (!n) return false;
     return (patterns || []).some((p) => {
-      try { return new RegExp('^(?:' + p + ')$', 'i').test(n); } catch (e) { return false; }
+      try { return new RegExp('^(?:' + loose_(p) + ')$', 'i').test(n); } catch (e) { return false; }
     });
   }
 
@@ -293,7 +296,7 @@ const Classify = (() => {
   function mentionsOwner(text, patterns) {
     const t = String(text || '').replace(/\s+/g, ' ');
     return (patterns || []).some((p) => {
-      try { return new RegExp('(?:^|[^A-Z])(?:' + p + ')(?:$|[^A-Z])', 'i').test(t); } catch (e) { return false; }
+      try { return new RegExp('(?:^|[^A-Z])(?:' + loose_(p) + ')(?:$|[^A-Z])', 'i').test(t); } catch (e) { return false; }
     });
   }
 
@@ -702,6 +705,7 @@ const EmailParse = (() => {
     let s = String(body || '');
     if (/<[a-z][\s\S]*>/i.test(s)) {
       s = s.replace(/<(head|style|script)[\s\S]*?<\/\1>/gi, '')
+        .replace(/\s+/g, ' ') // line breaks in the source mean nothing: BCA puts every cell on its own line
         .replace(/<\/?(tr|table|tbody|p|div|br)\b[^>]*>/gi, '\n')
         .replace(/<\/t[dh]>/gi, ' | ')
         .replace(/<[^>]+>/g, '');
@@ -3487,14 +3491,14 @@ const Fmt = (() => {
 // ===== src/Infra/Gmail.js =====
 /**
  * Gmail for EmailIngest. Bank mails of the same subject get threaded by Gmail, and labels are
- * per thread, so "already processed" is tracked per message id in Script Properties (EMAIL_SEEN,
+ * per thread, so "already processed" is tracked per message id in Script Properties (EMAIL_SEEN_2,
  * pruned after 10 days); labels stay as a visible trail (DECISIONS B-004).
  * Labels are jejakduit/* on production and jejakduit-dev/* when the Sheet name contains "Dev".
  */
 const Gmail = (() => {
   const QUERY = 'from:(bca@bca.co.id OR wondr@bni.co.id) newer_than:7d';
   const FROM = /bca@bca\.co\.id|wondr@bni\.co\.id/i;
-  const SEEN_KEY = 'EMAIL_SEEN';
+  const SEEN_KEY = 'EMAIL_SEEN_2'; // new name after the parser fix of 2026-12-22: mails it could not read are read again
   const KEEP_DAYS = 10;
   const threads_ = {};
 
