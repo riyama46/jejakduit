@@ -16,3 +16,10 @@ Bot Telegram pencatat keuangan pribadi Pal. Google Apps Script (V8) bound ke She
 - Test first for Core: `npm test`.
 - Use the Dev Sheet ("JejakDuit - Dev") until cutover. Never touch the old n8n bot/workflows.
 - Never commit secrets or `.clasp.json` credentials; Script Properties hold TELEGRAM_BOT_TOKEN, OPENAI_API_KEY, WEBHOOK_KEY, ALLOWED_CHAT_ID.
+
+## Testing and scope
+- Test only what you changed, once. Run the full suite once, before the PR.
+- No benchmarks, old-vs-new comparisons or re-runs of passing tests unless Pal asks.
+- Do what was asked. List other work worth doing at the end and leave it alone.
+- Check as much as needed for hard-to-reproduce bugs, migrations, payments and store releases.
+- Weigh another agent's objection against the docs, then decide. Pal's approval gates still apply.
