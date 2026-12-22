@@ -234,11 +234,17 @@ const Classify = (() => {
     try { const a = JSON.parse(stateValue || '[]'); return Array.isArray(a) ? a.filter(Boolean).map(String) : []; } catch (e) { return []; }
   }
 
-  /** Full name -> [name, bank-masked name]; BCA masks "BUDI CONTOH" as "BUDX CONXXX". */
+  /**
+   * Full name -> [name, masked name]. BCA masks and cuts names in mutasi: "BUDI CONTOH PRATAMA" shows up
+   * as "BUDX CONXXX" or "R BUDX CONXXX P" (one-letter title in front, later words cut to an initial).
+   */
   function patternsForName(name) {
     const words = String(name || '').toUpperCase().trim().split(/\s+/).filter(Boolean).map((w) => w.replace(/[^A-Z']/g, '.'));
     if (!words.length) return [];
-    return [words.join(' '), words.map((w) => (w.length > 3 ? w.slice(0, 3) + 'X+' : w)).join(' ')];
+    if (words.length === 1) return [words[0]];
+    const masked = words.slice(0, 2).map((w) => (w.length > 3 ? w.slice(0, 3) + 'X+' : w)).join(' ');
+    const rest = words.slice(2).reduceRight((tail, w) => `(?: ${w[0]}[A-Z]*${tail})?`, '');
+    return [words.join(' '), `(?:[A-Z] )?${masked}${rest}`];
   }
 
   /** True when name fully matches one of Pal's name patterns (case-insensitive, bank masking allowed by the pattern). */
@@ -2981,7 +2987,8 @@ const Sheets = (() => {
   }
   function cell_(h, v) {
     if (!(v instanceof Date)) return v;
-    if (h === 'txn_time') return DateWib.hm(v);
+    // Time-only cells are dated 1899, when Jakarta was +07:07:12; formatDate knows that offset, DateWib does not.
+    if (h === 'txn_time') return Utilities.formatDate(v, SpreadsheetApp.getActiveSpreadsheet().getSpreadsheetTimeZone(), 'HH:mm');
     return DATE_ONLY.indexOf(h) >= 0 ? DateWib.ymd(v) : DateWib.iso(v);
   }
   /** All rows as objects; each has _row (1-based sheet row). */
@@ -2997,15 +3004,21 @@ const Sheets = (() => {
   function toCell_(v) {
     if (v === true) return true;
     if (v === false) return false;
-    return v === null || v === undefined ? '' : v;
+    if (v === null || v === undefined) return '';
+    return typeof v === 'string' && v[0] === '=' ? "'" + v : v; // never a formula
   }
+  /** Strings go into plain-text cells, so "2026-12-22" and "18:40" are not turned into Date cells. */
+  const format_ = (v) => (typeof v === 'string' && v !== '' ? '@' : 'General');
   /** Append objects in header order (unknown keys ignored). */
   function append(name, objs) {
     if (!objs.length) return;
     const sh = sheet_(name);
     const hs = headers(name);
     const values = objs.map((o) => hs.map((h) => toCell_(o[h])));
-    sh.getRange(sh.getLastRow() + 1, 1, values.length, hs.length).setValues(values);
+    const first = sh.getLastRow() + 1;
+    const short = first + values.length - 1 - sh.getMaxRows();
+    if (short > 0) sh.insertRowsAfter(sh.getMaxRows(), short + 200);
+    sh.getRange(first, 1, values.length, hs.length).setNumberFormats(values.map((r) => r.map(format_))).setValues(values);
   }
   /** Set fields on the row whose keyCol == key (re-reads, so manual edits are respected). */
   function updateBy(name, keyCol, key, patch) {
@@ -3016,7 +3029,9 @@ const Sheets = (() => {
     const hs = headers(name);
     Object.keys(patch).forEach((k) => {
       const c = hs.indexOf(k);
-      if (c >= 0) sh.getRange(row._row, c + 1).setValue(toCell_(patch[k]));
+      if (c < 0) return;
+      const v = toCell_(patch[k]);
+      sh.getRange(row._row, c + 1).setNumberFormat(format_(v)).setValue(v);
     });
     return Object.assign(row, patch);
   }
@@ -4028,7 +4043,7 @@ function setupSheet_() {
   const food = cats.find((c) => c.id === 'food');
   if (food) {
     const have = String(food.aliases || '').split(',').map((a) => a.trim().toLowerCase());
-    const extra = ['coffee', 'coffe', 'tomoro', 'kopi kenangan', 'bakmi', 'bakso', 'steak'].filter((a) => have.indexOf(a) < 0);
+    const extra = ['mcdonalds', 'warkop', 'bubur', 'coffee', 'coffe', 'tomoro', 'kopi kenangan', 'bakmi', 'bakso', 'steak'].filter((a) => have.indexOf(a) < 0);
     if (extra.length) Sheets.updateBy('Categories', 'id', 'food', { aliases: [food.aliases].concat(extra).filter(Boolean).join(', ') });
   }
 }

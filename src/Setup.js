@@ -85,7 +85,7 @@ function setupSheet_() {
   const food = cats.find((c) => c.id === 'food');
   if (food) {
     const have = String(food.aliases || '').split(',').map((a) => a.trim().toLowerCase());
-    const extra = ['coffee', 'coffe', 'tomoro', 'kopi kenangan', 'bakmi', 'bakso', 'steak'].filter((a) => have.indexOf(a) < 0);
+    const extra = ['mcdonalds', 'warkop', 'bubur', 'coffee', 'coffe', 'tomoro', 'kopi kenangan', 'bakmi', 'bakso', 'steak'].filter((a) => have.indexOf(a) < 0);
     if (extra.length) Sheets.updateBy('Categories', 'id', 'food', { aliases: [food.aliases].concat(extra).filter(Boolean).join(', ') });
   }
 }

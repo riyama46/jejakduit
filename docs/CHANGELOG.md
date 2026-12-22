@@ -24,3 +24,5 @@ Versioning: MAJOR = direction, positioning, information architecture or breaking
 - Setup lewat dialog di Sheet (menu JejakDuit): isi token, API key, dan URL sekali, sisanya otomatis termasuk nama pemilik rekening. Menu "Cek koneksi" menampilkan error terakhir dari Telegram.
 - EmailIngest: email BCA e-Wallet dan tarik tunai tanpa kartu sekarang terbaca.
 - Webhook menjawab 200 langsung supaya Telegram tidak mengirim ulang pesan.
+- Tanggal dan jam di Sheet disimpan sebagai teks (jam tidak bergeser), tab yang penuh bertambah sendiri, dan nama pemilik yang disamarkan BCA di mutasi dikenali.
+- Uji end-to-end seluruh bot terhadap layanan Google tiruan.

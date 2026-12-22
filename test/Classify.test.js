@@ -24,6 +24,11 @@ describe('Classify owner + bank', () => {
     expect(Classify.isOwner('BUDX CONXXX', p)).toBe(true);
     expect(Classify.isOwner('BUDI CONTAH', p)).toBe(false);
     expect(Classify.patternsForName('')).toEqual([]);
+    const q = Classify.patternsForName('BUDI CONTOH PRATAMA');
+    expect(Classify.isOwner('R BUDXX CONXXX P', q)).toBe(true);
+    expect(Classify.isOwner('BUDXX CONXXX PRAXXXX', q)).toBe(true);
+    expect(Classify.mentionsOwner('SHOPEEPAY - R BUDXX CONXXX P', q)).toBe(true);
+    expect(Classify.isOwner('R BUDXX SANXXX P', q)).toBe(false);
   });
   it('withdrawal email -> transfer to Cash', () => {
     const r = Classify.fromEmail({ kind: 'atm', bank: 'BCA', amount: 300000, fee: 0, txn_date: '2026-12-13', txn_time: '21:28', ref_no: 'R', merchant: '' }, { nowIso: 'x', msgId: 'm', categories: [], rules: [] });
