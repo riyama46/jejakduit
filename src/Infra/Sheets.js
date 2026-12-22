@@ -2,7 +2,7 @@
  * Sheets: tab access by header name (never by hardcoded column index, TECH_SPEC §3).
  */
 const Sheets = (() => {
-  const DATE_ONLY = ['txn_date', 'opening_date'];
+  const DATE_ONLY = ['txn_date', 'opening_date', 'start_date', 'end_date', 'last_run'];
 
   function sheet_(name) {
     const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(name);

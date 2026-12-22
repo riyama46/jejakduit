@@ -74,7 +74,7 @@ function makeGas({ tabs, mails = [], ai = {}, now = '2026-12-22T05:00:00Z' }) {
     addLabel: (l) => { labels[m.id] = l; },
     getMessages: () => [{ getId: () => m.id, getFrom: () => m.from, getSubject: () => m.subject, getBody: () => m.body, getDate: () => new Date(now) }],
   }));
-  const trigger = (fn) => { const b = { timeBased: () => b, everyMinutes: () => b, onWeekDay: () => b, atHour: () => b, nearMinute: () => b, everyDays: () => b, create: () => triggers.push({ getHandlerFunction: () => fn }) }; return b; };
+  const trigger = (fn) => { const b = { timeBased: () => b, everyMinutes: () => b, onWeekDay: () => b, onMonthDay: () => b, atHour: () => b, nearMinute: () => b, everyDays: () => b, create: () => triggers.push({ getHandlerFunction: () => fn }) }; return b; };
   Object.assign(ctx, {
     SpreadsheetApp: { getActiveSpreadsheet: () => ss },
     PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => (k in props ? props[k] : null), setProperty: (k, v) => { if (String(v).length > 9000) throw new Error('property too large'); props[k] = String(v); } }) },

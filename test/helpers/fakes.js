@@ -1,7 +1,7 @@
 // In-memory fakes for flow tests (Store / Telegram / OpenAI).
 const categories = require('../fixtures/categories.js');
 
-function makeDeps({ errorLog = [], rows = [], rules = [], state = {}, aiResult = null, aiError = null, now = '2026-12-11T13:05:00Z', balances = [], unparsed = [] } = {}) {
+function makeDeps({ errorLog = [], rows = [], rules = [], state = {}, aiResult = null, aiError = null, now = '2026-12-11T13:05:00Z', balances = [], unparsed = [], recurring = [] } = {}) {
   const tx = rows.map((r) => Object.assign({}, r));
   const pending = [];
   const sent = [];
@@ -38,6 +38,8 @@ function makeDeps({ errorLog = [], rows = [], rules = [], state = {}, aiResult =
     balances: () => balances.map((b) => Object.assign({}, b)),
     unparsedEmails: () => unparsed.slice(),
     inboxFinish: (id, status) => { inboxDone[id] = status; },
+    recurring: () => recurring.map((b) => Object.assign({}, b)),
+    updateRecurring: (id, patch) => Object.assign(recurring.find((b) => b.id === id), patch),
     getPending: (id) => pending.find((p) => p.id === id) || null,
     bumpCounter: (k) => { counters[k] = String(Number(counters[k] || 0) + 1); },
     upsertRule: (r) => { const i = rules.findIndex((x) => x.pattern === r.pattern); if (i >= 0) Object.assign(rules[i], r); else rules.push(Object.assign({}, r)); },
@@ -61,7 +63,7 @@ function makeDeps({ errorLog = [], rows = [], rules = [], state = {}, aiResult =
     parseImage: (blob, caption, ctx) => { aiCalls.push({ blob, caption, ctx }); if (aiError) throw aiError; return aiResult; },
     transcribe: (blob, ctx) => { aiCalls.push({ blob, ctx }); if (aiError) throw aiError; return aiResult; },
   };
-  return { deps: { store, tg, ai, now: () => new Date(now), props: { allowedChatId: '42' } }, sentOpts, stateSet, inboxDone, rules, voided, tx, pending, sent, edits, answers, errors, aiCalls, counters };
+  return { recurring, deps: { store, tg, ai, now: () => new Date(now), props: { allowedChatId: '42' } }, sentOpts, stateSet, inboxDone, rules, voided, tx, pending, sent, edits, answers, errors, aiCalls, counters };
 }
 
 // 2026-12-11 20:00 WIB

@@ -28,11 +28,11 @@ const errors = () => g.rows('ErrorLog');
 describe('whole bundle on simulated Google services', () => {
   it('setup fills the Sheet and can run twice', () => {
     expect(JSON.parse(g.rows('State').find((r) => r.key === 'owner_name_patterns').value)[0]).toBe('BUDI CONTOH');
-    expect(g.triggers.map((t) => t.getHandlerFunction()).sort()).toEqual(['healthCheck', 'nudgeCash', 'pollBankEmails', 'weeklyRecap']);
+    expect(g.triggers.map((t) => t.getHandlerFunction()).sort()).toEqual(['healthCheck', 'monthlyReport', 'nudgeCash', 'pollBankEmails', 'recurringBills', 'weeklyRecap']);
     const cats = g.rows('Categories').length;
     expect(g.ctx.setupSubmit({}).ok).toBe(true);
     expect(g.rows('Categories')).toHaveLength(cats);
-    expect(g.triggers).toHaveLength(4);
+    expect(g.triggers).toHaveLength(6);
   });
   it('text entry stores plain text dates and times', () => {
     const r = g.say('parkir 5rb, kopi 18rb bni');
@@ -70,7 +70,7 @@ describe('whole bundle on simulated Google services', () => {
   });
   it('all commands answer', () => {
     g.say('kopi 18rb');
-    ['/start', '/help', '/last', '/balance', '/summary', '/review', '/cash 150rb', '/cash 200rb', '/undo'].forEach((c) => {
+    ['/start', '/help', '/last', '/balance', '/summary', '/report', '/bills', '/review', '/cash 150rb', '/cash 200rb', '/undo'].forEach((c) => {
       const r = g.say(c);
       expect(r.tg.some((m) => m.method === 'sendMessage'), c).toBe(true);
     });
@@ -94,6 +94,25 @@ describe('whole bundle on simulated Google services', () => {
     expect(g.run('weeklyRecap').tg.some((m) => m.method === 'sendMessage')).toBe(true);
     g.say('190rb');
     g.run('healthCheck'); g.run('nudgeCash');
+    expect(errors()).toEqual([]);
+  });
+  it('bills: written once from real Sheet cells, then matched by the bank', () => {
+    const H = ['id', 'name', 'type', 'amount', 'account', 'to_account', 'category_id', 'nature', 'cycle', 'interval', 'day', 'start_date', 'end_date', 'mode', 'last_run', 'active'];
+    const line = { day: 22, month: 12, year: null, time: '', amount: 750000, direction: 'out', description: 'KOS CONTOH', counterparty: '', ref_no: '', pending: false, readable: true, raw: '' };
+    const doc = { doc_kind: 'mutasi', bank: 'BCA', payment_method_hint: 'unknown', currency: 'IDR', year_visible: false, merchant: '', total: 0, items_count: 0, items_summary: '', transactions: [line] };
+    g = makeGas({ tabs: Object.assign(tabs(), { Recurring: [H, ['R001', 'Kos Contoh', 'expense', 750000, 'BCA', '', 'others', 'need', 'monthly', 1, 20, '', '', 'auto', '', true]] }), ai: { image: doc } });
+    g.sheets.Recurring.getRange(2, 12).setValue('2026-11-20'); // typed by hand: becomes a Date cell
+    g.sheets.Recurring.getRange(2, 15).setValue('2026-11-20');
+    g.ctx.setupSubmit({ token: '1:t', key: 'k', url: 'https://script.google.com/macros/s/I/exec' });
+    const n = g.rows('Transactions').length;
+    expect(g.run('recurringBills').r).toMatchObject({ written: 1 });
+    expect(g.run('recurringBills').r).toMatchObject({ written: 0 });
+    expect(g.rows('Recurring')[0].last_run).toBe('2026-12-20');
+    g.photo('mutasi bca');
+    const rows = g.rows('Transactions').slice(n);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ source: 'recurring', recurring_id: 'R001', verified: true, txn_date: '2026-12-22', amount: 750000 });
+    expect(g.run('monthlyReport').tg[0].text).toContain('Laporan November 2026');
     expect(errors()).toEqual([]);
   });
   it('voice and photo', () => {

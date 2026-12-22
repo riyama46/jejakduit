@@ -5,7 +5,7 @@
 const Messages = (() => {
   const fmt_ = () => (typeof Fmt !== 'undefined' ? Fmt : require('./Fmt.js').Fmt);
   const SIGN = { expense: '−', income: '+', transfer: '⇄' };
-  const SOURCE_LABEL = { email: 'email', photo: 'foto', voice: 'suara', statement: 'mutasi' };
+  const SOURCE_LABEL = { email: 'email', photo: 'foto', voice: 'suara', statement: 'mutasi', recurring: 'rutin' };
   const truthy_ = (v) => v === true || String(v).toUpperCase() === 'TRUE';
 
   /**
@@ -407,6 +407,82 @@ const Messages = (() => {
     if (s.rest.count) lines.push(`• Lainnya (${s.rest.count} kategori) ${F.rupiah(s.rest.amount)}`);
     return { text: lines.join('\n') };
   }
+  /** /report and the job on the 1st. r = Report.monthly(), bills = RecurringBills.list() items due this month. */
+  function monthlyReport(r, bills, opts) {
+    const F = fmt_();
+    const name = (id) => F.esc(opts.categoryName(id));
+    if (!r.count) return { text: `Belum ada transaksi di ${monthLabel_(r.ym)}.` };
+    const month = (ym) => MONTHS[Number(ym.slice(5, 7)) - 1];
+    const left = r.income - r.expense;
+    const lines = [`Laporan ${monthLabel_(r.ym)}${r.until ? ` (sampai tanggal ${Number(r.until)})` : ''}`, `Keluar ${F.rupiah(r.expense)} · Masuk ${F.rupiah(r.income)}`];
+    if (r.income) lines.push(left < 0 ? `Keluar ${F.rupiah(left)} lebih banyak dari yang masuk` : `Sisa ${F.rupiah(left)}`);
+    if (r.prevCount) {
+      const d = r.expense - r.prevExpense;
+      const than = `${month(r.prev)}${r.until ? ' di tanggal yang sama' : ''}`;
+      lines.push(d === 0 ? `Pengeluaran sama persis dengan ${than}` : `Pengeluaran ${F.rupiah(d)} lebih ${d > 0 ? 'banyak' : 'sedikit'} dari ${than}`);
+    }
+    if (r.top.length) {
+      lines.push('', 'Terbesar per kategori:');
+      r.top.forEach((c) => lines.push(`• ${name(c.category_id)} ${F.rupiah(c.amount)} (${Math.round((c.amount / r.expense) * 100)}%)`));
+    }
+    if (r.up) lines.push(`Paling naik: ${name(r.up.category_id)}, +${F.rupiah(r.up.diff)}`);
+    if (r.down) lines.push(`Paling turun: ${name(r.down.category_id)}, −${F.rupiah(r.down.diff)}`);
+    if (r.recurring) lines.push('', `Tagihan rutin ${F.rupiah(r.recurring)}, di luar itu ${F.rupiah(r.expense - r.recurring)}`);
+    if (r.biggest.length) {
+      lines.push('', r.recurring ? 'Pengeluaran terbesar di luar tagihan rutin:' : 'Pengeluaran terbesar:');
+      r.biggest.forEach((x) => lines.push(line(x, opts)));
+    }
+    lines.push('', `${r.verified} dari ${r.count} transaksi sudah cocok dengan bank ✓`);
+    if (bills.length) lines.push(`Tagihan yang akan datang bulan ini: ${bills.map((b) => `${F.esc(b.name)} ${F.rupiah(b.amount)} (${F.dayMonth(b.next, opts.today)})`).join(', ')}`);
+    return { text: lines.join('\n') };
+  }
+  const reportBadMonth = () => ({ text: 'Bulannya nggak kebaca. Contoh: /report nov atau /report 2026-11.' });
+
+  // ---- Recurring bills ----
+  const BILL_FIX = {
+    type: 'type harus expense, income, atau transfer', amount: 'amount harus angka lebih dari 0', account: 'account harus sama dengan nama di tab Accounts',
+    to_account: 'to_account harus akun lain di tab Accounts', cycle: 'cycle harus daily, weekly, monthly, atau yearly', day: 'day harus 1 sampai 31',
+    start_date: 'start_date harus diisi, misal 2026-12-05', end_date: 'end_date harus tanggal seperti 2026-12-05, atau kosong',
+  };
+  const billBroken = (b, problem) => ({ text: `Tagihan rutin "${fmt_().esc(b.name || b.id)}" belum bisa jalan: ${BILL_FIX[problem]}. Betulkan di tab Recurring.` });
+  const billHeading = (rows, today) => (rows.every((r) => r.txn_date === today) ? 'Tagihan rutin hari ini' : 'Tagihan rutin');
+  const billOut_ = (row) => (row.type === 'income' ? 'masuk ke' : 'keluar dari');
+  /**
+   * bill_match: a payment that looks like a bill. p.side 'bank' = the payment is new (candidate) and the bill row
+   * exists (other); 'bill' = the other way round.
+   */
+  function billMatch(pendingId, p, today) {
+    const F = fmt_();
+    const [pay, bill] = p.side === 'bank' ? [p.candidate, p.other] : [p.other, p.candidate];
+    const what = pay.merchant || pay.note;
+    const usual = Number(pay.amount) === Number(bill.amount) ? '' : ` yang biasanya ${F.rupiah(bill.amount)}`;
+    return {
+      text: `${F.rupiah(pay.amount)} ${billOut_(pay)} ${F.esc(pay.account)} ${F.dateShort(pay.txn_date, today)}${what ? ` ("${F.esc(String(what).slice(0, 60))}")` : ''}. Ini tagihan ${F.esc(bill.note)}${usual}?`,
+      keyboard: [[{ text: 'Ya, sama', callback_data: `p|${pendingId}|0` }, { text: 'Bukan', callback_data: `p|${pendingId}|1` }]],
+    };
+  }
+  /** recurring_due: mode "ask", or a due date the bot missed. */
+  function billDue(pendingId, row, today) {
+    const F = fmt_();
+    return {
+      text: `${F.esc(row.note)} ${F.rupiah(row.amount)} jatuh tempo ${F.dateShort(row.txn_date, today)}. ${row.type === 'income' ? 'Sudah masuk?' : 'Sudah dibayar?'}`,
+      keyboard: [[{ text: 'Sudah, catat', callback_data: `p|${pendingId}|0` }, { text: 'Lewati', callback_data: `p|${pendingId}|1` }]],
+    };
+  }
+  const billSkipped = () => ({ text: 'Oke, nggak aku catat.' });
+  const billSame = (newAmount) => `Oke, dihitung satu kali.${newAmount ? ` Berikutnya aku pakai ${fmt_().rupiah(newAmount)}.` : ''}`;
+  /** /bills */
+  function billList(list, today) {
+    const F = fmt_();
+    const how = 'Tambah atau ubah di tab Recurring di Sheet.';
+    if (!list.length) return { text: `Belum ada tagihan rutin. ${how}` };
+    const lines = ['Tagihan rutin'];
+    list.forEach((b) => lines.push(b.problem
+      ? `• ${F.esc(b.name)}: belum bisa jalan, ${BILL_FIX[b.problem]}`
+      : `• ${F.esc(b.name)} ${F.rupiah(b.amount)} · ${F.esc(b.account)}${b.type === 'transfer' ? ` → ${F.esc(b.to_account)}` : ''} · ${F.dateShort(b.next, today)}`));
+    lines.push(how);
+    return { text: lines.join('\n') };
+  }
   const summaryBadMonth = () => ({ text: 'Bulannya nggak kebaca. Contoh: /summary nov atau /summary 2026-11.' });
 
   /** CashCheck */
@@ -542,6 +618,7 @@ const Messages = (() => {
     emailBatchCard, rowMenu, selfTransfer, voiceHeading, voiceTooLong, voiceEmpty,
     photoSeen, notTransaction, notRupiah, receiptHeading, ewalletReceipt, ewalletEntry, paymentMethod, ewalletSkipped, mutasiAccount, mutasiAccountPicked,
     mutasiSummary, incomeType, incomeTypeDone, unreadableRow, skippedRow, INCOME_TYPES,
+    monthlyReport, reportBadMonth, billBroken, billHeading, billMatch, billDue, billSkipped, billSame, billList,
     balanceCard, summaryCard, summaryBadMonth, cashUsage, cashMatch, cashNoAccount, cashHeading, cashBigDiff, cashLater,
     cashAdjustmentNote, reviewEmpty, reviewHeader, reviewFlagged, reviewChecked, reviewCashAsk, withHeading,
     setupUi,

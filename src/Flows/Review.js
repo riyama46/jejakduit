@@ -32,6 +32,8 @@ const Review = (() => {
         const row = deps.store.getTransaction(pl.txn_id || p.txn_id);
         return row && row.status === 'ok' ? M.incomeType(p.id, row) : null;
       }
+      case 'bill_match': return c && pl.other ? M.billMatch(p.id, pl, o.today) : null;
+      case 'recurring_due': return c ? M.billDue(p.id, c, o.today) : null;
       case 'mutasi_account': return M.mutasiAccount(p.id, pl.options || []);
       case 'unreadable_row': return M.unreadableRow(p.id, pl.raw, pl.account);
       case 'cash_big_diff': return M.cashBigDiff(p.id, pl.amount);

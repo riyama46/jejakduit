@@ -5,6 +5,7 @@
 const SETUP_TABS = {
   Rules: ['pattern', 'match', 'category_id', 'nature', 'type_override', 'source', 'hits', 'created_at', 'updated_at'],
   Pending: ['id', 'created_at', 'kind', 'txn_id', 'payload_json', 'tg_message_id', 'status', 'answer', 'resolved_at'],
+  Recurring: ['id', 'name', 'type', 'amount', 'account', 'to_account', 'category_id', 'nature', 'cycle', 'interval', 'day', 'start_date', 'end_date', 'mode', 'last_run', 'active'],
   ErrorLog: ['at', 'where', 'kind', 'message', 'update_id', 'context_json'],
 };
 const SETUP_TX_EXTRA = ['ref_no', 'verified', 'verified_at', 'verified_by', 'flag', 'email_msg_id'];
@@ -102,6 +103,8 @@ function setupWebhook_() {
     { command: 'last', description: '5 transaksi terakhir' },
     { command: 'balance', description: 'saldo semua akun' },
     { command: 'summary', description: 'ringkasan bulan ini' },
+    { command: 'report', description: 'laporan bulanan' },
+    { command: 'bills', description: 'tagihan rutin' },
     { command: 'review', description: 'yang perlu kamu cek' },
     { command: 'cash', description: 'cek uang di dompet, contoh /cash 150rb' },
     { command: 'undo', description: 'batalkan transaksi terakhir' },
@@ -113,7 +116,7 @@ function setupWebhook_() {
 }
 
 /** Time-driven jobs (TECH_SPEC §5 Triggers). Idempotent: replaces this project's own triggers. */
-const JOB_TRIGGERS = ['pollBankEmails', 'weeklyRecap', 'healthCheck', 'nudgeCash'];
+const JOB_TRIGGERS = ['pollBankEmails', 'weeklyRecap', 'healthCheck', 'nudgeCash', 'recurringBills', 'monthlyReport'];
 function installTriggers() {
   ScriptApp.getProjectTriggers().forEach((t) => {
     if (JOB_TRIGGERS.indexOf(t.getHandlerFunction()) >= 0) ScriptApp.deleteTrigger(t);
@@ -123,5 +126,7 @@ function installTriggers() {
   ScriptApp.newTrigger('weeklyRecap').timeBased().onWeekDay(ScriptApp.WeekDay.SUNDAY).atHour(20).nearMinute(0).create();
   ScriptApp.newTrigger('healthCheck').timeBased().everyDays(1).atHour(9).nearMinute(0).create();
   ScriptApp.newTrigger('nudgeCash').timeBased().everyDays(1).atHour(21).nearMinute(0).create();
-  console.log('Trigger aktif: pollBankEmails tiap 15 menit, healthCheck 09:00, nudgeCash 21:00, weeklyRecap Minggu 20:00.');
+  ScriptApp.newTrigger('recurringBills').timeBased().everyDays(1).atHour(7).nearMinute(0).create();
+  ScriptApp.newTrigger('monthlyReport').timeBased().onMonthDay(1).atHour(8).nearMinute(0).create();
+  console.log('Trigger aktif: pollBankEmails tiap 15 menit, recurringBills 07:00, monthlyReport tanggal 1 08:00, healthCheck 09:00, nudgeCash 21:00, weeklyRecap Minggu 20:00.');
 }

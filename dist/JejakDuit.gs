@@ -514,6 +514,8 @@ const DateWib = (() => {
  * (merge), or ambiguous (ask Pal). Implements APP_FLOW "Flow: Dedup". Pure module.
  */
 const Dedup = (() => {
+  const RC = () => (typeof Recurring !== 'undefined' ? Recurring : require('./Recurring.js').Recurring);
+  const truthy_ = (v) => v === true || String(v).toUpperCase() === 'TRUE';
   const BANK_ACCOUNTS = ['BCA', 'BNI', 'Jago'];
   const pad = (n) => String(n).padStart(2, '0');
 
@@ -536,7 +538,7 @@ const Dedup = (() => {
   /**
    * @param {Object} c candidate {account, to_account?, type, amount, txn_date, ref_no?, source?, direction?}
    * @param {Object[]} rows Transactions rows (objects by header)
-   * @return {{kind:'new'|'merge'|'ambiguous', matches:Object[]}}
+   * @return {{kind:'new'|'merge'|'ambiguous', matches:Object[], bill?:boolean}} bill = "is this that bill?" (Ledger.question)
    */
   function findMatches(c, rows, opts) {
     const banks = (opts && opts.bankAccounts) || BANK_ACCOUNTS;
@@ -558,11 +560,23 @@ const Dedup = (() => {
       if (c.ref_no && r.ref_no && String(r.ref_no) !== String(c.ref_no)) return false;
       return sides.some((acc) => directionOn_(r, acc) !== null);
     });
-    if (matches.length === 0) return { kind: 'new', matches };
+    if (matches.length === 0) return matchBill_(c, ok, cDate, cDir, sides);
     if (matches.length > 1) return { kind: 'ambiguous', matches };
     const dir = directionOn_(matches[0], c.account);
     if (dir && dir !== cDir) return { kind: 'ambiguous', matches };
     return { kind: 'merge', matches };
+  }
+
+  /** A bill written on its due date and not seen by the bank yet may show up some days off (DEC-010). */
+  function matchBill_(c, ok, cDate, cDir, sides) {
+    const near = ok.filter((r) => r.source === 'recurring' && !truthy_(r.verified) && dayDiff_(ymd_(r.txn_date), cDate) <= RC().REACH_DAYS
+      && sides.some((acc) => directionOn_(r, acc) === (acc === c.account ? cDir : 'in')))
+      .sort((a, b) => dayDiff_(ymd_(a.txn_date), cDate) - dayDiff_(ymd_(b.txn_date), cDate));
+    const like = (kind) => near.filter((r) => RC().likeness(c, r, true) === kind);
+    const same = like('same');
+    if (same.length) return { kind: same.length > 1 ? 'ambiguous' : 'merge', matches: same };
+    const maybe = like('maybe').slice(0, 1);
+    return maybe.length ? { kind: 'ambiguous', matches: maybe, bill: true } : { kind: 'new', matches: [] };
   }
 
   const blank_ = (v) => v === '' || v === null || v === undefined;
@@ -578,10 +592,12 @@ const Dedup = (() => {
       if (blank_(existing[k]) && !blank_(cand[k])) patch[k] = cand[k];
     });
     const verifiedBy = source === 'statement' ? 'mutasi' : source;
-    const alreadyVerified = existing.verified === true || String(existing.verified).toUpperCase() === 'TRUE';
+    const alreadyVerified = truthy_(existing.verified);
     // Only a second *bank* source verifies a row (verified_by enum: email | mutasi | manual).
     if (!alreadyVerified && (verifiedBy === 'email' || verifiedBy === 'mutasi')) {
       Object.assign(patch, { verified: true, verified_by: verifiedBy, verified_at: nowIso });
+      // Our due date was a plan; the bank's date is what happened (and what the next mutasi will show).
+      if (existing.source === 'recurring' && !blank_(cand.txn_date) && ymd_(existing.txn_date) !== ymd_(cand.txn_date)) patch.txn_date = ymd_(cand.txn_date);
     }
     return patch;
   }
@@ -966,6 +982,127 @@ const Recap = (() => {
   return { weekOf, weekStats, cashNudge };
 })();
 
+// ===== src/Core/Recurring.js =====
+/**
+ * Recurring: schedule and matching for the Recurring tab (APP_FLOW Flow: Tagihan rutin, DEC-009..011).
+ * bill = Recurring row by header; dates are YYYY-MM-DD (WIB). Pure.
+ */
+const Recurring = (() => {
+  const D = () => (typeof DateWib !== 'undefined' ? DateWib : require('./DateWib.js').DateWib);
+  const LATE_DAYS = 7;
+  const MAX_DUE = 3;
+  /** Days between the due date and the date the bank shows (weekend, holiday). */
+  const REACH_DAYS = 5;
+  const CYCLES = ['daily', 'weekly', 'monthly', 'yearly'];
+  const GENERIC = ['', 'others', 'income-others'];
+  const pad = (n) => String(n).padStart(2, '0');
+  const day_ = (v) => String(v || '').slice(0, 10);
+  const isDate_ = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s);
+  const truthy_ = (v) => v === true || String(v).toUpperCase() === 'TRUE';
+  const cycle_ = (b) => String(b.cycle || 'monthly').trim().toLowerCase();
+
+  /** Column that keeps this bill from running, '' when it is fine. */
+  function problem(b, accounts) {
+    if (['expense', 'income', 'transfer'].indexOf(b.type) < 0) return 'type';
+    if (!Number.isInteger(Number(b.amount)) || Number(b.amount) <= 0) return 'amount';
+    if (accounts.indexOf(b.account) < 0) return 'account';
+    if (b.type === 'transfer' && (accounts.indexOf(b.to_account) < 0 || b.to_account === b.account)) return 'to_account';
+    if (CYCLES.indexOf(cycle_(b)) < 0) return 'cycle';
+    if (!isDate_(day_(b.start_date))) return 'start_date';
+    const d = Number(b.day || 1);
+    if (cycle_(b) === 'monthly' && !(Number.isInteger(d) && d >= 1 && d <= 31)) return 'day';
+    if (b.end_date && !isDate_(day_(b.end_date))) return 'end_date';
+    return '';
+  }
+
+  /** The k-th due date counted from start_date. */
+  function nth_(b, k) {
+    const start = day_(b.start_date);
+    const step = Math.max(1, Math.floor(Number(b.interval) || 1)) * k;
+    const cycle = cycle_(b);
+    if (cycle === 'daily') return D().addDays(start, step);
+    if (cycle === 'weekly') return D().addDays(start, step * 7);
+    const [y, m, d] = start.split('-').map(Number);
+    const months = y * 12 + (m - 1) + (cycle === 'yearly' ? step * 12 : step);
+    const yy = Math.floor(months / 12); const mm = (months % 12) + 1;
+    const want = cycle === 'monthly' && Number(b.day) ? Number(b.day) : d;
+    const last = new Date(Date.UTC(yy, mm, 0)).getUTCDate();
+    return `${yy}-${pad(mm)}-${pad(Math.min(want, last))}`;
+  }
+
+  /** Due dates in [from, to], inside start_date..end_date. */
+  function between_(b, from, to) {
+    const out = [];
+    const start = day_(b.start_date); const end = day_(b.end_date);
+    for (let k = 0; k < 20000; k++) {
+      const d = nth_(b, k);
+      if (d > to || (end && d > end)) break;
+      if (d >= from && d >= start) out.push(d);
+    }
+    return out;
+  }
+
+  /**
+   * Due dates not handled yet. late = more than 7 days ago (asked, not written, DEC-011).
+   * Without last_run (a new bill) older ones are ignored.
+   * @return {{date:string, late:boolean}[]}
+   */
+  function due(b, today) {
+    if (!truthy_(b.active)) return [];
+    const last = day_(b.last_run);
+    const from = last ? D().addDays(last, 1) : D().addDays(today, -LATE_DAYS);
+    return between_(b, from, today).slice(-MAX_DUE).map((date) => ({ date, late: D().diffDays(today, date) > LATE_DAYS }));
+  }
+
+  /** Next due date from today on that is not handled yet; '' when the bill has ended. */
+  function next(b, today) {
+    const last = day_(b.last_run);
+    const from = last >= today ? D().addDays(last, 1) : today;
+    const years = Math.max(1, Math.floor(Number(b.interval) || 1)) + 1;
+    const start = day_(b.start_date);
+    return between_(b, from, D().addDays(from > start ? from : start, 366 * years))[0] || '';
+  }
+
+  /** Days a payment may be away from the due date; short cycles must not reach the next one. */
+  function reach(b) { return { daily: 0, weekly: 3 }[cycle_(b)] === undefined ? REACH_DAYS : { daily: 0, weekly: 3 }[cycle_(b)]; }
+
+  /**
+   * How alike are a payment and a bill, both rows with {type, amount, category_id}?
+   * 'same' = one payment, 'maybe' = ask Pal, '' = something else.
+   * sure = an unknown category is good enough when the amount is exact (the bank confirms our own row).
+   */
+  function likeness(payment, bill, sure) {
+    const a = Number(payment.amount); const b = Number(bill.amount);
+    const transfer = bill.type === 'transfer';
+    const sameCat = transfer || payment.category_id === bill.category_id;
+    const generic = GENERIC.indexOf(String(payment.category_id || '')) >= 0;
+    if (a === b) return sameCat || (sure && generic) ? 'same' : 'maybe';
+    if (transfer) return '';
+    const off = Math.abs(a - b) / b;
+    return (sameCat && off <= 0.25) || (generic && off <= 0.1) ? 'maybe' : '';
+  }
+
+  /**
+   * What to do for one due date given the Transactions around it.
+   * @return {{kind:'done'|'link'|'ask'|'new', row?:Object}}
+   */
+  function decide(b, date, rows) {
+    const away = (r) => Math.abs(D().diffDays(day_(r.txn_date), date));
+    const near = rows.filter((r) => isDate_(day_(r.txn_date)) && away(r) <= reach(b));
+    if (near.some((r) => r.recurring_id === b.id)) return { kind: 'done' };
+    const cands = near.filter((r) => r.status === 'ok' && !r.recurring_id && r.type === b.type && r.account === b.account
+      && (b.type !== 'transfer' || r.to_account === b.to_account)).sort((x, y) => away(x) - away(y));
+    const same = cands.find((r) => likeness(r, b) === 'same');
+    if (same) return { kind: 'link', row: same };
+    const generic = (r) => GENERIC.indexOf(String(r.category_id || '')) >= 0;
+    // Same amount in another known category is just another purchase here: the bill has not been seen yet.
+    const maybe = cands.find((r) => likeness(r, b) === 'maybe' && (r.category_id === b.category_id || generic(r)));
+    return maybe ? { kind: 'ask', row: maybe } : { kind: 'new' };
+  }
+
+  return { problem, due, next, reach, likeness, decide, REACH_DAYS };
+})();
+
 // ===== src/Core/Report.js =====
 /**
  * Report: numbers behind /summary, /balance and CashCheck (APP_FLOW Flow: Commands, CashCheck). Pure.
@@ -1018,6 +1155,37 @@ const Report = (() => {
     return { expense, income, byCategory: sorted.slice(0, TOP), rest: { count: tail.length, amount: tail.reduce((s, x) => s + x.amount, 0) }, count };
   }
 
+  /** '2027-01' -> '2026-12'. */
+  function prevMonth(ym) { return D().addDays(ym + '-01', -1).slice(0, 7); }
+
+  const MOVE_MIN = 50000;
+  /**
+   * Month report. The running month is compared with the same days of the month before.
+   * @return {{ym, prev:string, until:string, expense, income, count, verified, prevCount, prevExpense,
+   *   top:{category_id,amount}[], up:?{category_id,diff}, down:?{category_id,diff}, recurring:number, biggest:Object[]}}
+   */
+  function monthly(rows, ym, today) {
+    const prev = prevMonth(ym);
+    const until = String(today).slice(0, 7) === ym ? String(today).slice(8, 10) : '';
+    const pick = (month) => rows.filter((r) => r.status === 'ok' && String(r.txn_date).slice(0, 7) === month && (!until || String(r.txn_date).slice(8, 10) <= until));
+    const sum = (list) => list.reduce((s, r) => s + num_(r.amount), 0);
+    const perCat = (list) => list.reduce((o, r) => { const k = r.category_id || 'others'; o[k] = (o[k] || 0) + num_(r.amount); return o; }, {});
+    const cur = pick(ym); const before = pick(prev);
+    const spent = cur.filter((r) => r.type === 'expense'); const spentBefore = before.filter((r) => r.type === 'expense');
+    const now = perCat(spent); const old = perCat(spentBefore);
+    const moves = Object.keys(Object.assign({}, now, old)).map((k) => ({ category_id: k, diff: (now[k] || 0) - (old[k] || 0) })).sort((a, b) => b.diff - a.diff);
+    const up = moves[0]; const down = moves[moves.length - 1];
+    const compare = spentBefore.length > 0;
+    return {
+      ym, prev, until, expense: sum(spent), income: sum(cur.filter((r) => r.type === 'income')), count: cur.length,
+      verified: cur.filter((r) => truthy_(r.verified)).length, prevCount: spentBefore.length, prevExpense: sum(spentBefore),
+      top: Object.keys(now).map((k) => ({ category_id: k, amount: now[k] })).sort((a, b) => b.amount - a.amount).slice(0, 5),
+      up: compare && up && up.diff >= MOVE_MIN ? up : null, down: compare && down && down.diff <= -MOVE_MIN ? down : null,
+      recurring: sum(spent.filter((r) => r.recurring_id)),
+      biggest: spent.filter((r) => !r.recurring_id).sort((a, b) => num_(b.amount) - num_(a.amount)).slice(0, 3),
+    };
+  }
+
   /** Accounts rows -> liquid / non-liquid lists with totals (balances come from the Sheet formula). */
   function balances(accounts) {
     const out = { liquid: [], nonLiquid: [], liquidTotal: 0, nonLiquidTotal: 0 };
@@ -1035,7 +1203,7 @@ const Report = (() => {
     return { diff, type: diff > 0 ? 'expense' : diff < 0 ? 'income' : null, amount: Math.abs(diff), big: Math.abs(diff) > BIG_CASH_DIFF };
   }
 
-  return { monthArg, summarize, balances, cashDiff, BIG_CASH_DIFF };
+  return { monthArg, prevMonth, monthly, summarize, balances, cashDiff, BIG_CASH_DIFF };
 })();
 
 // ===== src/Flows/AccountChange.js =====
@@ -1508,12 +1676,14 @@ const CategoryLearn = (() => {
 })();
 
 // ===== src/Flows/Commands.js =====
-/** Flow Commands (APP_FLOW): /start, /help, /undo, /last, /balance, /summary, /review, /cash. */
+/** Flow Commands (APP_FLOW): /start, /help, /undo, /last, /balance, /summary, /report, /bills, /review, /cash. */
 const Commands = (() => {
   const MSG = () => (typeof Messages !== 'undefined' ? Messages : require('../Messages.js').Messages);
   const UNDO = () => (typeof Undo !== 'undefined' ? Undo : require('./Undo.js').Undo);
   const RV = () => (typeof Review !== 'undefined' ? Review : require('./Review.js').Review);
   const CC = () => (typeof CashCheck !== 'undefined' ? CashCheck : require('./CashCheck.js').CashCheck);
+  const RB = () => (typeof RecurringBills !== 'undefined' ? RecurringBills : require('./RecurringBills.js').RecurringBills);
+  const MR = () => (typeof MonthlyReport !== 'undefined' ? MonthlyReport : require('./MonthlyReport.js').MonthlyReport);
   const RP = () => (typeof Report !== 'undefined' ? Report : require('../Core/Report.js').Report);
   const LG = () => (typeof Ledger !== 'undefined' ? Ledger : require('./Ledger.js').Ledger);
   const D = () => (typeof DateWib !== 'undefined' ? DateWib : require('../Core/DateWib.js').DateWib);
@@ -1531,6 +1701,7 @@ const Commands = (() => {
   const WORDS = {
     saldo: 'balance', 'cek saldo': 'balance', undo: 'undo', batal: 'undo', batalin: 'undo', batalkan: 'undo',
     rekap: 'summary', ringkasan: 'summary', help: 'help', bantuan: 'help', menu: 'help', 'cek cash': 'cash', 'cek dompet': 'cash',
+    laporan: 'report', 'laporan bulanan': 'report', 'laporan bulan lalu': 'report', 'laporan bulan ini': 'report bulan ini', tagihan: 'bills', 'tagihan rutin': 'bills',
   };
   /** "Saldo?" -> "/balance"; null when the text is not one of the words above. */
   function fromWords(text) {
@@ -1557,6 +1728,10 @@ const Commands = (() => {
       deps.tg.send(msg.chat_id, MSG().balanceCard(RP().balances(deps.store.balances())));
     } else if (cmd === 'summary') {
       return summary_(msg, deps);
+    } else if (cmd === 'report') {
+      return MR().command(msg, deps);
+    } else if (cmd === 'bills') {
+      return RB().command(msg, deps);
     } else if (cmd === 'review') {
       return RV().command(msg, deps);
     } else if (cmd === 'cash') {
@@ -1622,8 +1797,8 @@ const EmailIngest = (() => {
           else if (s.kind === 'ambiguous') {
             out.asked++;
             const o = LG().opts(ctx, D().ymd(deps.now()));
-            LG().ask('possible_duplicate', { candidate: row, match_ids: s.matches.map((x) => x.id) }, chatId, deps,
-              (pid) => MSG().possibleDuplicate(pid, row, s.matches, o), SILENT);
+            const q = LG().question(s, o);
+            LG().ask(q.kind, q.payload, chatId, deps, q.card, SILENT);
           } else toWrite.push(row);
         });
         if (c.ask) { out.asked++; ST().ask(c.ask.row, 'to', chatId, deps, SILENT); }
@@ -1701,7 +1876,7 @@ const Ledger = (() => {
    */
   function settle(row, deps, probe) {
     const p = Object.assign({}, row, probe || {});
-    const recent = deps.store.transactionsSince(D().addDays(String(p.txn_date).slice(0, 10), -2));
+    const recent = deps.store.transactionsSince(D().addDays(String(p.txn_date).slice(0, 10), -6));
     const res = DD().findMatches(p, recent);
     if (res.kind === 'merge') {
       const target = Object.assign({}, res.matches[0]); // copy: "before" must survive the update
@@ -1709,7 +1884,16 @@ const Ledger = (() => {
       if (Object.keys(patch).length) deps.store.updateTransaction(target.id, patch);
       return { kind: 'merge', row: Object.assign({}, target, patch), patch, before: target };
     }
-    return { kind: res.kind, row, matches: res.matches };
+    return { kind: res.kind, row, matches: res.matches, bill: res.bill };
+  }
+
+  /** The question for an ambiguous settle() result: which one is it, or "is this that bill?". @return {{kind, payload, card:function(string)}} */
+  function question(s, o) {
+    if (s.bill) {
+      const payload = { side: 'bank', candidate: s.row, txn_id: s.matches[0].id, other: s.matches[0] };
+      return { kind: 'bill_match', payload, card: (pid) => MSG().billMatch(pid, payload, o.today) };
+    }
+    return { kind: 'possible_duplicate', payload: { candidate: s.row, match_ids: s.matches.map((m) => m.id) }, card: (pid) => MSG().possibleDuplicate(pid, s.row, s.matches, o) };
   }
 
   /**
@@ -1738,7 +1922,47 @@ const Ledger = (() => {
     return pid;
   }
 
-  return { parseJson, opts, settle, mergedCard, ask };
+  return { parseJson, opts, settle, question, mergedCard, ask };
+})();
+
+// ===== src/Flows/MonthlyReport.js =====
+/**
+ * Flow MonthlyReport (CHANGE v1.1.0): job `monthlyReport`, 1st of the month 08:00 WIB, for the month
+ * before; and /report [bulan]. deps = {store, tg, now, chatId}
+ */
+const MonthlyReport = (() => {
+  const MSG = () => (typeof Messages !== 'undefined' ? Messages : require('../Messages.js').Messages);
+  const D = () => (typeof DateWib !== 'undefined' ? DateWib : require('../Core/DateWib.js').DateWib);
+  const RP = () => (typeof Report !== 'undefined' ? Report : require('../Core/Report.js').Report);
+  const LG = () => (typeof Ledger !== 'undefined' ? Ledger : require('./Ledger.js').Ledger);
+  const RB = () => (typeof RecurringBills !== 'undefined' ? RecurringBills : require('./RecurringBills.js').RecurringBills);
+
+  function card_(ym, deps) {
+    const today = D().ymd(deps.now());
+    const r = RP().monthly(deps.store.transactionsSince(RP().prevMonth(ym) + '-01'), ym, today);
+    // Bills still to come this month; only useful next to a recent report.
+    const thisMonth = today.slice(0, 7);
+    const bills = ym === thisMonth || ym === RP().prevMonth(thisMonth)
+      ? RB().list(deps).filter((b) => b.type === 'expense' && b.next.slice(0, 7) === thisMonth) : [];
+    return { r, card: MSG().monthlyReport(r, bills, LG().opts(deps.store.context(), today)) };
+  }
+
+  function run(deps) {
+    const ym = RP().prevMonth(D().ymd(deps.now()).slice(0, 7));
+    const { r, card } = card_(ym, deps);
+    if (!r.count) return { sent: false };
+    deps.tg.send(deps.chatId, card);
+    return { sent: true, month: ym };
+  }
+
+  function command(msg, deps) {
+    const today = D().ymd(deps.now());
+    const ym = RP().monthArg(String(msg.text).trim().split(/\s+/).slice(1).join(' ') || 'lalu', today);
+    deps.tg.send(msg.chat_id, ym ? card_(ym, deps).card : MSG().reportBadMonth());
+    return { status: 'done' };
+  }
+
+  return { run, command };
 })();
 
 // ===== src/Flows/Mutasi.js =====
@@ -1811,7 +2035,7 @@ const Mutasi = (() => {
       const probe = { account, type: t.direction === 'in' ? 'income' : 'expense', direction: t.direction, to_account: '' };
       const s = LG().settle(row, deps, probe);
       if (s.kind === 'merge') { info.verified++; merged.push(s.row); return; }
-      if (s.kind === 'ambiguous') { info.ask++; questions.push({ kind: 'possible_duplicate', row, matches: s.matches }); return; }
+      if (s.kind === 'ambiguous') { info.ask++; questions.push({ kind: 'match', row, s }); return; }
       if (c.ask === 'self_transfer_target' || c.ask === 'self_transfer_source') { info.ask++; questions.push({ kind: c.ask, row }); return; }
       toWrite.push({ row, ask: c.ask });
     });
@@ -1837,8 +2061,9 @@ const Mutasi = (() => {
   }
 
   function ask_(q, chatId, deps, o) {
-    if (q.kind === 'possible_duplicate') {
-      LG().ask('possible_duplicate', { candidate: q.row, match_ids: q.matches.map((m) => m.id) }, chatId, deps, (pid) => MSG().possibleDuplicate(pid, q.row, q.matches, o));
+    if (q.kind === 'match') {
+      const m = LG().question(q.s, o);
+      LG().ask(m.kind, m.payload, chatId, deps, m.card);
     } else if (q.kind === 'income_type') {
       LG().ask('income_type', { txn_id: q.row.id, sender: q.row.merchant || '' }, chatId, deps, (pid) => MSG().incomeType(pid, q.row));
     } else {
@@ -2037,8 +2262,9 @@ const PhotoEntry = (() => {
     let card; let pid;
     if (s.kind === 'merge') card = LG().mergedCard(s, row, deps, o);
     else if (s.kind === 'ambiguous') {
-      pid = deps.store.addPending({ kind: 'possible_duplicate', payload_json: JSON.stringify({ candidate: row, match_ids: s.matches.map((m) => m.id) }), created_at: D().iso(deps.now()) });
-      card = MSG().possibleDuplicate(pid, row, s.matches, o);
+      const q = LG().question(s, o);
+      pid = deps.store.addPending({ kind: q.kind, payload_json: JSON.stringify(q.payload), created_at: D().iso(deps.now()) });
+      card = q.card(pid);
     } else card = MSG().confirmCard(deps.store.appendTransactions([row]), o);
     return { card: MSG().withHeading(heading, card), pid };
   }
@@ -2071,6 +2297,159 @@ const PhotoEntry = (() => {
   }
 
   return { handle, answer };
+})();
+
+// ===== src/Flows/RecurringBills.js =====
+/**
+ * Flow RecurringBills (CHANGE v1.1.0): job `recurringBills`, daily 07:00 WIB, /bills, and the answers to
+ * bill_match ("is this that bill?") and recurring_due ("already paid?"). deps = {store, tg, now, chatId}
+ */
+const RecurringBills = (() => {
+  const MSG = () => (typeof Messages !== 'undefined' ? Messages : require('../Messages.js').Messages);
+  const D = () => (typeof DateWib !== 'undefined' ? DateWib : require('../Core/DateWib.js').DateWib);
+  const RC = () => (typeof Recurring !== 'undefined' ? Recurring : require('../Core/Recurring.js').Recurring);
+  const DD = () => (typeof Dedup !== 'undefined' ? Dedup : require('../Core/Dedup.js').Dedup);
+  const CLS = () => (typeof Classify !== 'undefined' ? Classify : require('../Core/Classify.js').Classify);
+  const LG = () => (typeof Ledger !== 'undefined' ? Ledger : require('./Ledger.js').Ledger);
+  const active_ = (b) => b.active === true || String(b.active).toUpperCase() === 'TRUE';
+  const opts_ = (deps) => LG().opts(deps.store.context(), D().ymd(deps.now()));
+
+  /** Recurring row + due date -> Transactions row. */
+  function toRow_(b, date, deps) {
+    const transfer = b.type === 'transfer';
+    return Object.assign(CLS().blankRow(), {
+      batch_id: `${b.id}-${date}`, created_at: D().iso(deps.now()), txn_date: date, type: b.type, amount: Number(b.amount),
+      account: b.account, to_account: transfer ? b.to_account : '', category_id: transfer ? '' : b.category_id || (b.type === 'income' ? 'income-others' : 'others'),
+      nature: transfer ? '' : b.nature || '', note: String(b.name || b.id), source: 'recurring', recurring_id: b.id, confidence: 1,
+    });
+  }
+
+  /** The payment is already in the Sheet: mark it as this bill, no second row. */
+  function link_(row, billRow, deps) {
+    const patch = { recurring_id: billRow.recurring_id };
+    if (billRow.category_id && ['', 'others', 'income-others'].indexOf(String(row.category_id || '')) >= 0) {
+      Object.assign(patch, { category_id: billRow.category_id, nature: billRow.nature, flag: '' });
+    }
+    deps.store.updateTransaction(row.id, patch);
+    return Object.assign({}, row, patch);
+  }
+
+  /** Decide one due date against what is in the Sheet now. New rows are returned, not written. */
+  function settle_(b, date, deps) {
+    const rows = deps.store.transactionsSince(D().addDays(date, -RC().REACH_DAYS));
+    const row = toRow_(b, date, deps);
+    const d = RC().decide(b, date, rows);
+    if (d.kind === 'link') return { kind: 'link', row: link_(d.row, row, deps) };
+    if (d.kind === 'ask') return { kind: 'ask', payload: { side: 'bill', candidate: row, txn_id: d.row.id, other: d.row } };
+    return { kind: d.kind, row };
+  }
+
+  function run(deps) {
+    const today = D().ymd(deps.now());
+    const ctx = deps.store.context();
+    const out = { written: 0, linked: 0, asked: 0, broken: 0 };
+    const fresh = [];
+    deps.store.recurring().filter((b) => b.id && active_(b)).forEach((b) => {
+      try {
+        const problem = RC().problem(b, ctx.accounts);
+        const key = 'alert_bill_' + b.id;
+        if (problem) {
+          out.broken++;
+          if (ctx.state[key] !== problem) { deps.tg.send(deps.chatId, MSG().billBroken(b, problem)); deps.store.setState(key, problem); }
+          return;
+        }
+        if (ctx.state[key]) deps.store.setState(key, '');
+        RC().due(b, today).forEach((x) => {
+          const s = settle_(b, x.date, deps);
+          if (s.kind === 'link') out.linked++;
+          else if (s.kind === 'ask') { out.asked++; askMatch_(s.payload, deps); }
+          else if (s.kind === 'new') {
+            if (x.late || !/^(auto)?$/i.test(String(b.mode || '').trim())) {
+              out.asked++;
+              LG().ask('recurring_due', { bill_id: b.id, date: x.date, candidate: s.row }, deps.chatId, deps, (pid) => MSG().billDue(pid, s.row, today));
+            } else fresh.push(deps.store.appendTransactions([s.row])[0]);
+          }
+          deps.store.updateRecurring(b.id, { last_run: x.date }); // after the write: a crash in between is caught by decide()
+        });
+      } catch (e) {
+        deps.store.logError('RecurringBills', e.kind || 'exception', e.message, '', { id: b.id });
+      }
+    });
+    out.written = fresh.length;
+    if (fresh.length) deps.tg.send(deps.chatId, MSG().withHeading(MSG().billHeading(fresh, today), MSG().confirmCard(fresh, opts_(deps))));
+    return out;
+  }
+
+  function askMatch_(payload, deps) {
+    LG().ask('bill_match', payload, deps.chatId, deps, (pid) => MSG().billMatch(pid, payload, D().ymd(deps.now())));
+  }
+
+  /** bill_match: 0 = same payment, 1 = something else. recurring_due: 0 = paid, 1 = skip. */
+  function answer(pending, option, cb, deps) {
+    if (pending.kind !== 'bill_match' && pending.kind !== 'recurring_due') return false;
+    if (pending.status !== 'open') { deps.tg.answerCallback(cb.callback_id, MSG().alreadyProcessed()); return true; }
+    const p = LG().parseJson(pending.payload_json, {});
+    deps.store.resolvePending(pending.id, String(option));
+    const edit = (card) => deps.tg.edit(cb.chat_id, cb.message_id, card);
+    if (pending.kind === 'bill_match') edit(option === 0 ? same_(p, deps) : write_(p.candidate, deps));
+    else if (option !== 0) edit(MSG().billSkipped());
+    else due_(p, cb, edit, deps);
+    deps.tg.answerCallback(cb.callback_id, '');
+    return true;
+  }
+
+  const write_ = (row, deps) => MSG().confirmCard(deps.store.appendTransactions([row]), opts_(deps));
+
+  /** [Ya, sama]: one row, with the amount the payment had. The bill keeps that amount from now on. */
+  function same_(p, deps) {
+    const existing = Object.assign({}, deps.store.getTransaction(p.txn_id)); // copy: the old amount must survive the update
+    if (existing.status !== 'ok') return write_(p.candidate, deps);
+    let row; let was; let id;
+    if (p.side === 'bill') {
+      row = link_(existing, p.candidate, deps);
+      was = Number(p.candidate.amount); id = p.candidate.recurring_id;
+    } else {
+      const patch = DD().mergePatch(existing, p.candidate, p.candidate.source, D().iso(deps.now()));
+      if (Number(p.candidate.amount) !== Number(existing.amount)) patch.amount = Number(p.candidate.amount);
+      if (Object.keys(patch).length) deps.store.updateTransaction(existing.id, patch);
+      row = Object.assign({}, existing, patch);
+      was = Number(existing.amount); id = existing.recurring_id;
+    }
+    const changed = Number(row.amount) !== was;
+    if (changed) deps.store.updateRecurring(id, { amount: Number(row.amount) });
+    return MSG().withHeading(MSG().billSame(changed ? row.amount : 0), MSG().confirmCard([row], opts_(deps)));
+  }
+
+  /** [Sudah, catat]: the bank may have reported it since the question was sent, so decide again. */
+  function due_(p, cb, edit, deps) {
+    const b = deps.store.recurring().find((x) => x.id === p.bill_id);
+    const s = b ? settle_(Object.assign({}, b, { amount: p.candidate.amount }), p.date, deps) : { kind: 'new' };
+    if (s.kind === 'link' || s.kind === 'done') {
+      const row = s.kind === 'link' ? s.row : deps.store.transactionsSince('0000-00-00').filter((r) => r.recurring_id === p.bill_id && r.status === 'ok').pop();
+      edit(row ? MSG().mergedCard(row, opts_(deps)) : MSG().billSkipped());
+    } else if (s.kind === 'ask') {
+      const pid = deps.store.addPending({ kind: 'bill_match', txn_id: s.payload.txn_id, payload_json: JSON.stringify(s.payload), created_at: D().iso(deps.now()) });
+      deps.store.setPendingMessage(pid, cb.message_id);
+      edit(MSG().billMatch(pid, s.payload, D().ymd(deps.now())));
+    } else edit(write_(p.candidate, deps));
+  }
+
+  /** Active bills with their next date, soonest first; broken ones carry `problem`. */
+  function list(deps) {
+    const today = D().ymd(deps.now());
+    const accounts = deps.store.context().accounts;
+    return deps.store.recurring().filter((b) => b.id && active_(b)).map((b) => {
+      const problem = RC().problem(b, accounts);
+      return { name: String(b.name || b.id), type: b.type, amount: Number(b.amount) || 0, account: b.account, to_account: b.to_account, problem, next: problem ? '' : RC().next(b, today) };
+    }).filter((b) => b.problem || b.next).sort((a, b) => ((a.next || '9') < (b.next || '9') ? -1 : 1));
+  }
+
+  function command(msg, deps) {
+    deps.tg.send(msg.chat_id, MSG().billList(list(deps), D().ymd(deps.now())));
+    return { status: 'done' };
+  }
+
+  return { run, answer, list, command };
 })();
 
 // ===== src/Flows/Review.js =====
@@ -2108,6 +2487,8 @@ const Review = (() => {
         const row = deps.store.getTransaction(pl.txn_id || p.txn_id);
         return row && row.status === 'ok' ? M.incomeType(p.id, row) : null;
       }
+      case 'bill_match': return c && pl.other ? M.billMatch(p.id, pl, o.today) : null;
+      case 'recurring_due': return c ? M.billDue(p.id, c, o.today) : null;
       case 'mutasi_account': return M.mutasiAccount(p.id, pl.options || []);
       case 'unreadable_row': return M.unreadableRow(p.id, pl.raw, pl.account);
       case 'cash_big_diff': return M.cashBigDiff(p.id, pl.amount);
@@ -2357,10 +2738,10 @@ const TextEntry = (() => {
       const c = buildCandidate_(item, msg, ctx, deps.now());
       if (c.question === 'date_unclear') { deps.tg.send(msg.chat_id, MSG().dateUnclear(c.desc)); return; }
       if (item.ewallet) { askEwallet_(c.row, item.ewallet, msg, deps); return; }
-      if (c.suspicious) { ask_('amount_suspicious', c.row, [], msg, deps, opts, parsed.items.length > 1); return; }
+      if (c.suspicious) { askAmount_(c.row, msg, deps, parsed.items.length > 1); return; }
       const s = settle_(c.row, deps);
       if (s.kind === 'merge') deps.tg.send(msg.chat_id, LG().mergedCard(s, c.row, deps, opts));
-      else if (s.kind === 'ambiguous') ask_('possible_duplicate', c.row, s.matches, msg, deps, opts);
+      else if (s.kind === 'ambiguous') askMatch_(s, msg, deps, opts);
       else toWrite.push(c.row);
     });
     if (toWrite.length) {
@@ -2392,10 +2773,12 @@ const TextEntry = (() => {
     LG().ask('ewallet_receipt', { candidate: row, wallet, typed: true, update_id: msg.update_id }, msg.chat_id, deps, (pid) => MSG().ewalletEntry(pid, wallet, row.note, row.amount));
   }
 
-  function ask_(kind, row, matches, msg, deps, opts, named) {
-    const payload = { candidate: row, match_ids: matches.map((m) => m.id) };
-    LG().ask(kind, payload, msg.chat_id, deps, (pid) => (kind === 'amount_suspicious'
-      ? MSG().amountSuspicious(pid, row.amount, named ? row.note : '') : MSG().possibleDuplicate(pid, row, matches, opts)));
+  function askAmount_(row, msg, deps, named) {
+    LG().ask('amount_suspicious', { candidate: row }, msg.chat_id, deps, (pid) => MSG().amountSuspicious(pid, row.amount, named ? row.note : ''));
+  }
+  function askMatch_(s, msg, deps, opts) {
+    const q = LG().question(s, opts);
+    LG().ask(q.kind, q.payload, msg.chat_id, deps, q.card);
   }
 
   /**
@@ -2420,7 +2803,7 @@ const TextEntry = (() => {
         else if (s.kind === 'ambiguous') {
           deps.store.resolvePending(pending.id, String(option));
           deps.tg.answerCallback(cb.callback_id, '');
-          ask_('possible_duplicate', row, s.matches, cb, deps, opts);
+          askMatch_(s, cb, deps, opts);
           return true;
         } else card = MSG().confirmCard(deps.store.appendTransactions([row]), opts);
       }
@@ -2457,7 +2840,7 @@ const TextEntry = (() => {
     return true;
   }
 
-  return { handle, answer, ask: ask_ };
+  return { handle, answer };
 })();
 
 // ===== src/Flows/Undo.js =====
@@ -2973,7 +3356,7 @@ const Props = (() => {
  * Sheets: tab access by header name (never by hardcoded column index, TECH_SPEC §3).
  */
 const Sheets = (() => {
-  const DATE_ONLY = ['txn_date', 'opening_date'];
+  const DATE_ONLY = ['txn_date', 'opening_date', 'start_date', 'end_date', 'last_run'];
 
   function sheet_(name) {
     const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(name);
@@ -3120,6 +3503,9 @@ const Store = (() => {
       return { bank: String(r.message || '').split(' ')[0], subject: c.subject || '', at: String(r.at) };
     });
   }
+  /** Recurring tab (bills). The bot only writes last_run and amount. */
+  function recurring() { return Sheets.readAll('Recurring'); }
+  function updateRecurring(id, patch) { Lock.withLock(() => Sheets.updateBy('Recurring', 'id', id, patch)); }
   function getPending(id) { return Sheets.readAll('Pending').find((r) => r.id === id) || null; }
   function setPendingMessage(id, mid) { Lock.withLock(() => Sheets.updateBy('Pending', 'id', id, { tg_message_id: mid })); }
   function resolvePending(id, answer) {
@@ -3162,7 +3548,7 @@ const Store = (() => {
   return {
     rememberAsk, recallAsk, upsertRule, markVoided, canRestore, rememberCard, cardIds,
     context, setState, bumpCounter, transactionsSince, getTransaction, appendTransactions, updateTransaction,
-    addPending, getPending, pendingByKind, openPending, expirePending, errorsSince, balances, unparsedEmails, setPendingMessage, resolvePending, logError, inboxSeen, inboxStart, inboxFinish,
+    recurring, updateRecurring, addPending, getPending, pendingByKind, openPending, expirePending, errorsSince, balances, unparsedEmails, setPendingMessage, resolvePending, logError, inboxSeen, inboxStart, inboxFinish,
   };
 })();
 
@@ -3250,6 +3636,10 @@ function runJob_(name, flow) {
 function weeklyRecap() { return runJob_('weeklyRecap', WeeklyRecap); }
 /** Job: daily 09:00 WIB. */
 function healthCheck() { return runJob_('healthCheck', HealthCheck); }
+/** Job: daily 07:00 WIB. Bills from the Recurring tab. */
+function recurringBills() { return runJob_('recurringBills', RecurringBills); }
+/** Job: 1st of the month 08:00 WIB, report on the month before. */
+function monthlyReport() { return runJob_('monthlyReport', MonthlyReport); }
 /** Job: daily 21:00 WIB (also the Monday recap reminder). */
 function nudgeCash() { return runJob_('nudgeCash', NudgeCash); }
 
@@ -3301,7 +3691,7 @@ function devSimulate(updateJson) {
 const Messages = (() => {
   const fmt_ = () => (typeof Fmt !== 'undefined' ? Fmt : require('./Fmt.js').Fmt);
   const SIGN = { expense: '−', income: '+', transfer: '⇄' };
-  const SOURCE_LABEL = { email: 'email', photo: 'foto', voice: 'suara', statement: 'mutasi' };
+  const SOURCE_LABEL = { email: 'email', photo: 'foto', voice: 'suara', statement: 'mutasi', recurring: 'rutin' };
   const truthy_ = (v) => v === true || String(v).toUpperCase() === 'TRUE';
 
   /**
@@ -3703,6 +4093,82 @@ const Messages = (() => {
     if (s.rest.count) lines.push(`• Lainnya (${s.rest.count} kategori) ${F.rupiah(s.rest.amount)}`);
     return { text: lines.join('\n') };
   }
+  /** /report and the job on the 1st. r = Report.monthly(), bills = RecurringBills.list() items due this month. */
+  function monthlyReport(r, bills, opts) {
+    const F = fmt_();
+    const name = (id) => F.esc(opts.categoryName(id));
+    if (!r.count) return { text: `Belum ada transaksi di ${monthLabel_(r.ym)}.` };
+    const month = (ym) => MONTHS[Number(ym.slice(5, 7)) - 1];
+    const left = r.income - r.expense;
+    const lines = [`Laporan ${monthLabel_(r.ym)}${r.until ? ` (sampai tanggal ${Number(r.until)})` : ''}`, `Keluar ${F.rupiah(r.expense)} · Masuk ${F.rupiah(r.income)}`];
+    if (r.income) lines.push(left < 0 ? `Keluar ${F.rupiah(left)} lebih banyak dari yang masuk` : `Sisa ${F.rupiah(left)}`);
+    if (r.prevCount) {
+      const d = r.expense - r.prevExpense;
+      const than = `${month(r.prev)}${r.until ? ' di tanggal yang sama' : ''}`;
+      lines.push(d === 0 ? `Pengeluaran sama persis dengan ${than}` : `Pengeluaran ${F.rupiah(d)} lebih ${d > 0 ? 'banyak' : 'sedikit'} dari ${than}`);
+    }
+    if (r.top.length) {
+      lines.push('', 'Terbesar per kategori:');
+      r.top.forEach((c) => lines.push(`• ${name(c.category_id)} ${F.rupiah(c.amount)} (${Math.round((c.amount / r.expense) * 100)}%)`));
+    }
+    if (r.up) lines.push(`Paling naik: ${name(r.up.category_id)}, +${F.rupiah(r.up.diff)}`);
+    if (r.down) lines.push(`Paling turun: ${name(r.down.category_id)}, −${F.rupiah(r.down.diff)}`);
+    if (r.recurring) lines.push('', `Tagihan rutin ${F.rupiah(r.recurring)}, di luar itu ${F.rupiah(r.expense - r.recurring)}`);
+    if (r.biggest.length) {
+      lines.push('', r.recurring ? 'Pengeluaran terbesar di luar tagihan rutin:' : 'Pengeluaran terbesar:');
+      r.biggest.forEach((x) => lines.push(line(x, opts)));
+    }
+    lines.push('', `${r.verified} dari ${r.count} transaksi sudah cocok dengan bank ✓`);
+    if (bills.length) lines.push(`Tagihan yang akan datang bulan ini: ${bills.map((b) => `${F.esc(b.name)} ${F.rupiah(b.amount)} (${F.dayMonth(b.next, opts.today)})`).join(', ')}`);
+    return { text: lines.join('\n') };
+  }
+  const reportBadMonth = () => ({ text: 'Bulannya nggak kebaca. Contoh: /report nov atau /report 2026-11.' });
+
+  // ---- Recurring bills ----
+  const BILL_FIX = {
+    type: 'type harus expense, income, atau transfer', amount: 'amount harus angka lebih dari 0', account: 'account harus sama dengan nama di tab Accounts',
+    to_account: 'to_account harus akun lain di tab Accounts', cycle: 'cycle harus daily, weekly, monthly, atau yearly', day: 'day harus 1 sampai 31',
+    start_date: 'start_date harus diisi, misal 2026-12-05', end_date: 'end_date harus tanggal seperti 2026-12-05, atau kosong',
+  };
+  const billBroken = (b, problem) => ({ text: `Tagihan rutin "${fmt_().esc(b.name || b.id)}" belum bisa jalan: ${BILL_FIX[problem]}. Betulkan di tab Recurring.` });
+  const billHeading = (rows, today) => (rows.every((r) => r.txn_date === today) ? 'Tagihan rutin hari ini' : 'Tagihan rutin');
+  const billOut_ = (row) => (row.type === 'income' ? 'masuk ke' : 'keluar dari');
+  /**
+   * bill_match: a payment that looks like a bill. p.side 'bank' = the payment is new (candidate) and the bill row
+   * exists (other); 'bill' = the other way round.
+   */
+  function billMatch(pendingId, p, today) {
+    const F = fmt_();
+    const [pay, bill] = p.side === 'bank' ? [p.candidate, p.other] : [p.other, p.candidate];
+    const what = pay.merchant || pay.note;
+    const usual = Number(pay.amount) === Number(bill.amount) ? '' : ` yang biasanya ${F.rupiah(bill.amount)}`;
+    return {
+      text: `${F.rupiah(pay.amount)} ${billOut_(pay)} ${F.esc(pay.account)} ${F.dateShort(pay.txn_date, today)}${what ? ` ("${F.esc(String(what).slice(0, 60))}")` : ''}. Ini tagihan ${F.esc(bill.note)}${usual}?`,
+      keyboard: [[{ text: 'Ya, sama', callback_data: `p|${pendingId}|0` }, { text: 'Bukan', callback_data: `p|${pendingId}|1` }]],
+    };
+  }
+  /** recurring_due: mode "ask", or a due date the bot missed. */
+  function billDue(pendingId, row, today) {
+    const F = fmt_();
+    return {
+      text: `${F.esc(row.note)} ${F.rupiah(row.amount)} jatuh tempo ${F.dateShort(row.txn_date, today)}. ${row.type === 'income' ? 'Sudah masuk?' : 'Sudah dibayar?'}`,
+      keyboard: [[{ text: 'Sudah, catat', callback_data: `p|${pendingId}|0` }, { text: 'Lewati', callback_data: `p|${pendingId}|1` }]],
+    };
+  }
+  const billSkipped = () => ({ text: 'Oke, nggak aku catat.' });
+  const billSame = (newAmount) => `Oke, dihitung satu kali.${newAmount ? ` Berikutnya aku pakai ${fmt_().rupiah(newAmount)}.` : ''}`;
+  /** /bills */
+  function billList(list, today) {
+    const F = fmt_();
+    const how = 'Tambah atau ubah di tab Recurring di Sheet.';
+    if (!list.length) return { text: `Belum ada tagihan rutin. ${how}` };
+    const lines = ['Tagihan rutin'];
+    list.forEach((b) => lines.push(b.problem
+      ? `• ${F.esc(b.name)}: belum bisa jalan, ${BILL_FIX[b.problem]}`
+      : `• ${F.esc(b.name)} ${F.rupiah(b.amount)} · ${F.esc(b.account)}${b.type === 'transfer' ? ` → ${F.esc(b.to_account)}` : ''} · ${F.dateShort(b.next, today)}`));
+    lines.push(how);
+    return { text: lines.join('\n') };
+  }
   const summaryBadMonth = () => ({ text: 'Bulannya nggak kebaca. Contoh: /summary nov atau /summary 2026-11.' });
 
   /** CashCheck */
@@ -3838,6 +4304,7 @@ const Messages = (() => {
     emailBatchCard, rowMenu, selfTransfer, voiceHeading, voiceTooLong, voiceEmpty,
     photoSeen, notTransaction, notRupiah, receiptHeading, ewalletReceipt, ewalletEntry, paymentMethod, ewalletSkipped, mutasiAccount, mutasiAccountPicked,
     mutasiSummary, incomeType, incomeTypeDone, unreadableRow, skippedRow, INCOME_TYPES,
+    monthlyReport, reportBadMonth, billBroken, billHeading, billMatch, billDue, billSkipped, billSame, billList,
     balanceCard, summaryCard, summaryBadMonth, cashUsage, cashMatch, cashNoAccount, cashHeading, cashBigDiff, cashLater,
     cashAdjustmentNote, reviewEmpty, reviewHeader, reviewFlagged, reviewChecked, reviewCashAsk, withHeading,
     setupUi,
@@ -3863,6 +4330,7 @@ const Router = (() => {
   const NC = () => (typeof NudgeCash !== 'undefined' ? NudgeCash : require('./Flows/NudgeCash.js').NudgeCash);
   const MUT = () => (typeof Mutasi !== 'undefined' ? Mutasi : require('./Flows/Mutasi.js').Mutasi);
   const CC = () => (typeof CashCheck !== 'undefined' ? CashCheck : require('./Flows/CashCheck.js').CashCheck);
+  const RB = () => (typeof RecurringBills !== 'undefined' ? RecurringBills : require('./Flows/RecurringBills.js').RecurringBills);
   const AS = () => (typeof Assistant !== 'undefined' ? Assistant : require('./Flows/Assistant.js').Assistant);
   const RV = () => (typeof Review !== 'undefined' ? Review : require('./Flows/Review.js').Review);
   const D = () => (typeof DateWib !== 'undefined' ? DateWib : require('./Core/DateWib.js').DateWib);
@@ -3930,7 +4398,7 @@ const Router = (() => {
   }
 
   /** Flows that answer QuestionCards (Pending), each returns false for kinds it does not own. */
-  function answerers_() { return [AS(), TE(), ST(), PE(), MUT(), NC(), CC()]; }
+  function answerers_() { return [AS(), TE(), ST(), PE(), MUT(), NC(), CC(), RB()]; }
 
   function callback_(cq, deps) {
     const parts = String(cq.data || '').split('|');
@@ -3963,6 +4431,7 @@ const Router = (() => {
 const SETUP_TABS = {
   Rules: ['pattern', 'match', 'category_id', 'nature', 'type_override', 'source', 'hits', 'created_at', 'updated_at'],
   Pending: ['id', 'created_at', 'kind', 'txn_id', 'payload_json', 'tg_message_id', 'status', 'answer', 'resolved_at'],
+  Recurring: ['id', 'name', 'type', 'amount', 'account', 'to_account', 'category_id', 'nature', 'cycle', 'interval', 'day', 'start_date', 'end_date', 'mode', 'last_run', 'active'],
   ErrorLog: ['at', 'where', 'kind', 'message', 'update_id', 'context_json'],
 };
 const SETUP_TX_EXTRA = ['ref_no', 'verified', 'verified_at', 'verified_by', 'flag', 'email_msg_id'];
@@ -4060,6 +4529,8 @@ function setupWebhook_() {
     { command: 'last', description: '5 transaksi terakhir' },
     { command: 'balance', description: 'saldo semua akun' },
     { command: 'summary', description: 'ringkasan bulan ini' },
+    { command: 'report', description: 'laporan bulanan' },
+    { command: 'bills', description: 'tagihan rutin' },
     { command: 'review', description: 'yang perlu kamu cek' },
     { command: 'cash', description: 'cek uang di dompet, contoh /cash 150rb' },
     { command: 'undo', description: 'batalkan transaksi terakhir' },
@@ -4071,7 +4542,7 @@ function setupWebhook_() {
 }
 
 /** Time-driven jobs (TECH_SPEC §5 Triggers). Idempotent: replaces this project's own triggers. */
-const JOB_TRIGGERS = ['pollBankEmails', 'weeklyRecap', 'healthCheck', 'nudgeCash'];
+const JOB_TRIGGERS = ['pollBankEmails', 'weeklyRecap', 'healthCheck', 'nudgeCash', 'recurringBills', 'monthlyReport'];
 function installTriggers() {
   ScriptApp.getProjectTriggers().forEach((t) => {
     if (JOB_TRIGGERS.indexOf(t.getHandlerFunction()) >= 0) ScriptApp.deleteTrigger(t);
@@ -4081,7 +4552,9 @@ function installTriggers() {
   ScriptApp.newTrigger('weeklyRecap').timeBased().onWeekDay(ScriptApp.WeekDay.SUNDAY).atHour(20).nearMinute(0).create();
   ScriptApp.newTrigger('healthCheck').timeBased().everyDays(1).atHour(9).nearMinute(0).create();
   ScriptApp.newTrigger('nudgeCash').timeBased().everyDays(1).atHour(21).nearMinute(0).create();
-  console.log('Trigger aktif: pollBankEmails tiap 15 menit, healthCheck 09:00, nudgeCash 21:00, weeklyRecap Minggu 20:00.');
+  ScriptApp.newTrigger('recurringBills').timeBased().everyDays(1).atHour(7).nearMinute(0).create();
+  ScriptApp.newTrigger('monthlyReport').timeBased().onMonthDay(1).atHour(8).nearMinute(0).create();
+  console.log('Trigger aktif: pollBankEmails tiap 15 menit, recurringBills 07:00, monthlyReport tanggal 1 08:00, healthCheck 09:00, nudgeCash 21:00, weeklyRecap Minggu 20:00.');
 }
 
 // ===== src/SetupDialog.js =====
