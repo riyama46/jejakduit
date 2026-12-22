@@ -9,7 +9,7 @@ Sheet Dev: **JejakDuit - Dev** (salinan "AI Expense Logger - Ledger"). Sheet pro
 
 ## Pasang
 
-1. **Tempel kode.** Buka [Sheet Dev](https://docs.google.com/spreadsheets/d/10AfoYa-Ynb1qNmNTRduuLkB7PwPUXR9I2q7xCYYQIAI/edit) → **Extensions → Apps Script**. Buka [dist/JejakDuit.gs](https://github.com/riyama46/jejakduit/blob/main/dist/JejakDuit.gs) → **Copy raw file** → ganti seluruh isi `Code.gs` → **Save**.
+1. **Tempel kode.** Buka [Sheet Dev](https://docs.google.com/spreadsheets/d/10AfoYa-Ynb1qNmNTRduuLkB7PwPUXR9I2q7xCYYQIAI/edit) → **Extensions → Apps Script**. Buka [dist/JejakDuit.gs](https://github.com/riyama46/jejakduit/blob/main/dist/JejakDuit.gs) → **Copy raw file** → ganti seluruh isi `Code.gs` → **Save**. Di **Project Settings**, centang *Show "appsscript.json"*, lalu samakan isinya dengan [src/appsscript.json](https://github.com/riyama46/jejakduit/blob/main/src/appsscript.json) (tanpa izin `script.container.ui`, dialog Setup tidak bisa dibuka).
 2. **Deploy.** **Deploy → New deployment** → ikon gear → **Web app** → Execute as **Me**, Who has access **Anyone** → **Deploy** → izinkan akses (Advanced → Go to project → Allow). Salin **URL Web app** yang muncul (berakhiran `/exec`).
 3. **Hubungkan.** Muat ulang Sheet Dev → menu **JejakDuit → Setup bot** → isi token, API key, dan URL → **Hubungkan**.
 

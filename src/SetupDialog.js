@@ -58,9 +58,9 @@ function openAiKeyOk_() {
   return res.getResponseCode() !== 401;
 }
 
-/** The /exec URL: pasted by Pal, or read from the deployment; '' when neither is usable. */
+/** The /exec URL pasted by Pal, or ''. Not read from ScriptApp.getService(): from the Sheet that can be a wrong /exec. */
 function webAppUrl_() {
-  const url = Props.get('WEBAPP_URL') || ScriptApp.getService().getUrl() || '';
+  const url = Props.get('WEBAPP_URL') || '';
   return /\/exec$/.test(url) ? url : '';
 }
 
