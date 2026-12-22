@@ -51,6 +51,28 @@ const Ask = (() => {
     };
   }
 
+  // "bulan lalu want habis berapa?" is a whole question; "kalau bulan lalu?" leans on the one before.
+  const MONTH = 'jan(?:uari)?|feb(?:ruari)?|mar(?:et)?|apr(?:il)?|mei|jun[i]?|jul[i]?|agu(?:stus)?|sep(?:t|tember)?|okt(?:ober)?|nov(?:ember)?|des(?:ember)?';
+  const PERIOD = new RegExp(`\\b(?:hari|minggu|bulan|tahun|kemarin|semalam|${MONTH})\\b`);
+  const ASKS = /\b(?:berapa|brp|total|habis|abis)\b/;
+  const LEANS = /\b(?:kalau|kalo|klo|terus|trus)\b/;
+  const FILLER = new RegExp(`\\b(?:hari|minggu|bulan|tahun|ini|lalu|kemarin|semalam|tadi|need|want|kebutuhan|keinginan|berapa|brp|total|totalnya|habis|abis|pengeluaran|keluar|uang|duit|aku|gue|saya|udah|sudah|yang|yg|buat|untuk|di|dan|sama|label|aja|sih|ya|dong|coba|tolong|cek|semua|\\d+|${MONTH})\\b`, 'g');
+
+  /**
+   * Hold the AI's query against the words Pal wrote: it tends to carry a category over from the previous question,
+   * and to read "makan" as need.
+   * @param {Object} q raw query  @param {string} text the message  @param {{queries:Object[]}|null} last previous question
+   */
+  function ground(q, text, last) {
+    const t = words_(text);
+    const whole = PERIOD.test(t) && ASKS.test(t) && !LEANS.test(t);
+    const out = Object.assign({}, q);
+    const carried = !whole && ((last && last.queries) || []).some((x) => x.nature === q.nature);
+    if (q.nature && !NT().stated(text) && !carried) out.nature = null;
+    if (whole && !t.replace(FILLER, '').trim()) Object.assign(out, { category_ids: [], search: null, account: null });
+    return out;
+  }
+
   /** Rows that answer q in a range. nature overrides q.nature; 'none' = spending without a label. Transfers only appear in lists. */
   function select(rows, q, r, nature) {
     const label = nature === undefined ? q.nature : nature;
@@ -83,7 +105,7 @@ const Ask = (() => {
     };
   }
 
-  return { range, normalize, run, PERIODS, METRICS };
+  return { range, ground, normalize, run, PERIODS, METRICS };
 })();
 
 if (typeof module !== 'undefined') module.exports = { Ask };

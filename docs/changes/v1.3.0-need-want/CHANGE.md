@@ -22,6 +22,7 @@ Food, Barber dan Sport tidak punya label bawaan, jadi catatan baru di kategori i
 - DEC-019 — Bawaan Barber/Sport ada di kode (`Core/Nature.js`), dan `default_nature` yang terisi di Sheet menang. · Alasan: tidak perlu menulis ke Sheet produksi sebelum cutover.
 - DEC-020 — Label dari Pal ("kopi 18rb need") menang atas aturan. Mengubah label satu catatan tidak mengubah aturan untuk catatan berikutnya.
 - DEC-021 — Kategori, jenis atau keterangan diganti: label otomatis dihitung ulang, label yang berbeda dari hasil otomatis dianggap pilihan Pal dan dipertahankan. · Sebelumnya: hanya diisi kalau kosong, sehingga kopi (want) yang dipindah ke Medicine tetap want.
+- DEC-022 — Pertanyaan dan koreksi dicocokkan lagi dengan kata-kata Pal: label yang tidak disebut dibuang, dan pertanyaan yang sudah lengkap tidak mewarisi kategori dari pertanyaan sebelumnya. · Alasan: ditemukan di bot asli, aturan di prompt saja tidak cukup.
 
 ## Delta: PRD
 ### ADDED

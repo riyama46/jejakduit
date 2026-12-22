@@ -98,3 +98,27 @@ describe('in chat', () => {
     expect(h.sent[0].text).toBe('Pengeluaran want bulan ini (1–11 Des): Rp18.000 dari 1 transaksi.\nBelum ada label: Rp7.000 dari 1 transaksi, nggak ikut dihitung.');
   });
 });
+
+describe('the question is held against the words Pal wrote (seen live with the real model)', () => {
+  const { Ask } = require('../src/Core/Ask.js');
+  const food = (nature) => query({ period: 'last_month', category_ids: ['food'], nature });
+  const last = { queries: [food('want')] };
+  it.each([
+    ['bulan lalu want habis berapa?', 'want', [], 'want'],
+    ['bulan ini habis berapa?', null, [], null],
+    ['november want abis brp', 'want', [], 'want'],
+    ['bulan lalu habis berapa buat makan?', 'need', ['food'], null],
+    ['bulan lalu want buat makan habis berapa?', 'want', ['food'], 'want'],
+    ['kalau yang need?', 'need', ['food'], 'need'],
+    ['yang want aja berapa?', 'want', ['food'], 'want'],
+    ['kalau bulan ini berapa?', 'want', ['food'], 'want'],
+    ['kalau bulan ini berapa?', 'need', ['food'], null],
+  ])('%s', (text, guessed, category_ids, nature) => {
+    expect(Ask.ground(food(guessed), text, last)).toMatchObject({ category_ids, nature });
+  });
+  it('a correction without a label keeps the label', () => {
+    const h = chat({ edits: [{ row: 1, action: 'update', amount: 25000, nature: 'need' }] }, [row('T0001', { nature: 'want' })]);
+    h.say('yang tadi harusnya 25rb');
+    expect(h.tx[0]).toMatchObject({ amount: 25000, nature: 'want' });
+  });
+});

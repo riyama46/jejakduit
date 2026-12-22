@@ -47,7 +47,7 @@ const Nature = (() => {
   }
 
   /** True when Pal names a label in the message, so the AI's label is his and not a guess. */
-  const stated = (text) => /\b(need|want|kebutuhan|keinginan)\b/i.test(String(text || ''));
+  const stated = (text) => /\b(need|want|kebutuhan|keinginan|butuh|pengen)\b/i.test(String(text || ''));
 
   return { of, ofRow, after, stated, valid, VALUES };
 })();
