@@ -158,6 +158,15 @@ describe('questions', () => {
   });
 });
 
+describe('search in a question', () => {
+  it('finds a shop with an apostrophe, like Categorize and Merchant do', () => {
+    const rows = [{ id: 'T0001', status: 'ok', type: 'expense', amount: 32000, txn_date: '2026-12-11', merchant: "MCDONALD'S DT12345", note: '' }];
+    const q = (search) => Ask.normalize({ metric: 'spent', period: 'this_month', search }, { categories: [], accounts: [] }, '2026-12-11');
+    expect(Ask.run(rows, q('mcdonalds')).total).toBe(32000);
+    expect(Ask.run(rows, q("McDonald's")).total).toBe(32000);
+  });
+});
+
 describe('small talk', () => {
   it('gets a normal reply', () => {
     const h = chat({ reply: 'Sama-sama! Kabari kalau ada yang mau dicatat.' });

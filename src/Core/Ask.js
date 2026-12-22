@@ -8,7 +8,7 @@ const Ask = (() => {
   const PERIODS = ['today', 'yesterday', 'this_week', 'last_week', 'this_month', 'last_month', 'this_year', 'last_7_days', 'last_30_days', 'all', 'custom'];
   const METRICS = ['spent', 'earned', 'list', 'balance', 'review'];
   const ymd_ = (s) => /^\d{4}-\d{2}-\d{2}$/.test(String(s || '')) && !isNaN(Date.parse(s));
-  const words_ = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  const words_ = (s) => String(s || '').toLowerCase().replace(/['’`]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
 
   /** @return {{period:string, from:string, to:string}|null} null = the period cannot be read. */
   function range(period, today, from, to) {
