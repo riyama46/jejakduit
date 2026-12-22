@@ -27,9 +27,9 @@ const Store = (() => {
     });
     if (ctx_) ctx_.state[key] = String(value);
   }
-  function bumpCounter(key) {
+  function bumpCounter(key, n) {
     const cur = Number((context().state[key]) || 0);
-    setState(key, cur + 1);
+    setState(key, cur + (n === undefined ? 1 : n));
   }
 
   // Transactions is read several times per update; one read per execution is enough until this bot writes.
@@ -56,6 +56,9 @@ const Store = (() => {
     });
   }
   function updateTransaction(id, patch) { return Lock.withLock(() => { txRows_ = null; return Sheets.updateBy('Transactions', 'id', id, patch); }); }
+
+  /** Many rows at once: [{id, patch}], one read of the tab. */
+  function updateTransactions(list) { Lock.withLock(() => { txRows_ = null; Sheets.updateMany('Transactions', 'id', list.map((x) => ({ key: x.id, patch: x.patch }))); }); }
 
   function addPending(p) {
     return Lock.withLock(() => {
@@ -123,7 +126,7 @@ const Store = (() => {
 
   return {
     rememberAsk, recallAsk, upsertRule, markVoided, canRestore, rememberCard, cardIds,
-    context, setState, bumpCounter, transactionsSince, getTransaction, appendTransactions, updateTransaction,
+    context, setState, bumpCounter, transactionsSince, getTransaction, appendTransactions, updateTransaction, updateTransactions,
     recurring, updateRecurring, addPending, getPending, pendingByKind, openPending, expirePending, errorsSince, balances, unparsedEmails, setPendingMessage, resolvePending, logError, inboxSeen, inboxStart, inboxFinish,
   };
 })();

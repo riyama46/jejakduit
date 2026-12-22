@@ -41,6 +41,33 @@ const Gmail = (() => {
     return out.sort((a, b) => a.at - b.at);
   }
 
+  /**
+   * Older bank messages for /email: received from `since` (YYYY-MM-DD, WIB) until the 7 days the job covers.
+   * @return {{msgs:Object[], left:number}} oldest first, at most `limit`; left = how many wait for the next run
+   */
+  function fetchSince(since, limit) {
+    const seen = seen_();
+    const from = Date.parse(since + 'T00:00:00+07:00');
+    const to = Date.now() - 7 * 86400000;
+    const q = `from:(bca@bca.co.id OR wondr@bni.co.id) after:${Math.floor(from / 1000)} before:${Math.ceil(to / 1000)}`;
+    const found = [];
+    for (let start = 0; start < 500; start += 100) {
+      const threads = GmailApp.search(q, start, 100);
+      threads.forEach((t) => t.getMessages().forEach((m) => {
+        const at = m.getDate().getTime();
+        if (at < from || at > to || seen[m.getId()] || !FROM.test(m.getFrom())) return;
+        threads_[m.getId()] = t;
+        found.push({ m, at });
+      }));
+      if (threads.length < 100) break;
+    }
+    found.sort((a, b) => a.at - b.at);
+    return {
+      msgs: found.slice(0, limit).map(({ m, at }) => ({ id: m.getId(), from: m.getFrom(), subject: m.getSubject(), body: m.getBody(), at })),
+      left: Math.max(0, found.length - limit),
+    };
+  }
+
   /** Remember the message as handled and label its thread. kind = 'processed' | 'unparsed'. */
   function mark(id, kind) {
     const seen = seen_();
@@ -59,5 +86,5 @@ const Gmail = (() => {
     return '';
   }
 
-  return { fetch, mark, ownerName, ensureLabels, prefix };
+  return { fetch, fetchSince, mark, ownerName, ensureLabels, prefix };
 })();

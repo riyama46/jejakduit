@@ -5,7 +5,7 @@
 const Messages = (() => {
   const fmt_ = () => (typeof Fmt !== 'undefined' ? Fmt : require('./Fmt.js').Fmt);
   const SIGN = { expense: '−', income: '+', transfer: '⇄' };
-  const SOURCE_LABEL = { email: 'email', photo: 'foto', voice: 'suara', statement: 'mutasi', recurring: 'rutin' };
+  const SOURCE_LABEL = { email: 'email', photo: 'foto', voice: 'suara', statement: 'mutasi', recurring: 'rutin', pdf: 'pdf' };
   const truthy_ = (v) => v === true || String(v).toUpperCase() === 'TRUE';
 
   /**
@@ -243,24 +243,77 @@ const Messages = (() => {
    * "Mutasi BCA 4–10 Des: 18 baris.\n14 sudah tercatat (✓ verified), 3 baru, 1 perlu kamu cek."
    */
   function mutasiSummary(info, rows, opts) {
-    const F = fmt_();
-    let range = '';
-    if (info.from) {
-      const b = F.dayMonth(info.to, opts.today);
-      const sameMonth = info.from.slice(0, 7) === info.to.slice(0, 7);
-      range = ' ' + (info.from === info.to ? b : sameMonth ? `${Number(info.from.slice(8, 10))}–${b}` : `${F.dayMonth(info.from, opts.today)}–${b}`);
-    }
-    const counts = [`${info.verified} sudah tercatat (✓ verified)`, `${info.fresh} baru`];
+    const counts = [`${info.verified} sudah tercatat${info.mode === 'list' ? '' : ' (✓ verified)'}`, `${info.fresh} baru`];
     if (info.ask) counts.push(`${info.ask} perlu kamu cek`);
     if (info.skipped) counts.push(`${info.skipped} dilewati (masih pending)`);
     if (info.unreadable) counts.push(`${info.unreadable} nggak kebaca`);
-    const head = `Mutasi ${F.esc(info.account)}${range}: ${info.total} baris.\n${counts.join(', ')}.`;
+    const head = `${docTitle_(info, opts.today)}: ${info.total} baris.\n${counts.join(', ')}.`;
     return rows.length ? withHeading(head, mutasiRows(rows, opts)) : { text: head };
+  }
+  /** "Mutasi BCA 4–10 Des" / "Transaksi PDF BCA 4–10 Des" */
+  function docTitle_(info, today) {
+    const F = fmt_();
+    let range = '';
+    if (info.from) {
+      const b = F.dayMonth(info.to, today);
+      const sameMonth = info.from.slice(0, 7) === info.to.slice(0, 7);
+      range = ' ' + (info.from === info.to ? b : sameMonth ? `${Number(info.from.slice(8, 10))}–${b}` : `${F.dayMonth(info.from, today)}–${b}`);
+    }
+    return `${info.mode === 'list' ? 'Transaksi PDF' : 'Mutasi'} ${F.esc(info.account)}${range}`;
   }
   /** The new rows of a mutasi with [Ubah #n]; also rebuilt under its summary after an edit. */
   function mutasiRows(rows, opts, note) {
     const lines = rows.map((r) => cardLine_(Object.assign({}, r, { source: 'text' }), opts));
     return { text: lines.join('\n') + (note ? `\n${note}` : ''), keyboard: editButtons_(rows, 's') };
+  }
+  const moreInReview = (n) => ({ text: `Masih ada ${n} lagi yang perlu kamu cek. Buka /review kapan aja.` });
+
+  /** PdfEntry */
+  const pdfReading = () => ({ text: 'Lagi aku baca PDF-nya, biasanya kurang dari 2 menit.' });
+  const pdfTooBig = () => ({ text: 'PDF-nya terlalu besar (maksimal 8 MB). Kirim yang lebih kecil, atau screenshot.' });
+  const pdfTooLong = (max) => ({ text: `PDF-nya terlalu panjang (maksimal ${max} halaman). Kirim per bulan ya.` });
+  const pdfLocked = () => ({ text: 'PDF ini dikunci password, jadi nggak bisa aku baca. Jangan kirim password-nya ke sini. Buka PDF-nya di Chrome, pilih Print → Save as PDF, lalu kirim salinannya. Atau kirim screenshot mutasinya.' });
+  const pdfSeen = () => ({ text: 'PDF ini sudah pernah aku catat.' });
+  const pdfNotTransaction = () => ({ text: "Aku nggak nemu transaksi di PDF ini. Kalau ada, kirim ulang dengan caption, misal 'mutasi BCA' atau 'belanja shopee'." });
+  const pdfFailed = () => ({ text: 'PDF-nya gagal aku baca, jadi belum ada yang dicatat. Coba kirim ulang beberapa menit lagi, atau kirim screenshot.' });
+  const pdfEwallet = () => ({ text: 'Oke, nggak aku catat. Top up e-wallet sudah dihitung pengeluaran, jadi kalau dicatat lagi malah dobel.' });
+  const pdfWriting = () => ({ text: 'Oke, lagi aku catat.' });
+  const pdfStopped = () => ({ text: 'Berhenti di tengah jalan, jadi mungkin baru sebagian yang tercatat. Kirim ulang PDF-nya: yang sudah masuk nggak akan dobel.' });
+  const pdfCancelled = () => ({ text: 'Oke, PDF ini nggak aku catat.' });
+  function pdfAccount(pendingId, kind, options) {
+    const btns = options.map((o, i) => ({ text: o, callback_data: `p|${pendingId}|${i}` }));
+    const kb = [];
+    for (let i = 0; i < btns.length; i += 3) kb.push(btns.slice(i, i + 3));
+    return { text: kind === 'purchase_list' ? 'Belanja di PDF ini dibayar pakai apa?' : 'PDF ini dari rekening mana?', keyboard: kb };
+  }
+  /** Before anything is written. info = Mutasi.plan info; x = {check:{state, diff}, failed:number[], today} */
+  function pdfPreview(pendingId, info, x) {
+    const F = fmt_();
+    const counts = [`${info.fresh} baru`, `${info.verified} sudah tercatat`];
+    if (info.ask) counts.push(`${info.ask} perlu kamu cek`);
+    if (info.unreadable) counts.push(`${info.unreadable} nggak kebaca`);
+    const sums = [info.out ? `Keluar ${F.rupiah(info.out)}` : '', info.in ? `masuk ${F.rupiah(info.in)}` : ''].filter(Boolean).join(', ');
+    const lines = [`${docTitle_(info, x.today)}: ${info.total} baris.`, sums ? F.cap(sums) + '.' : '', counts.join(', ') + '.'];
+    if (x.failed && x.failed.length) lines.push(`Halaman ${x.failed.join(', ')} gagal dibaca. Kalau mau lengkap, batalkan lalu kirim ulang.`);
+    else if (x.check.state === 'ok') lines.push('Jumlahnya cocok dengan total di PDF ✓');
+    else if (x.check.state === 'off') lines.push(`Jumlahnya selisih ${F.rupiah(x.check.diff)} dari total di PDF, jadi mungkin ada baris yang salah kebaca. Cek dulu sebelum dicatat.`);
+    return { text: lines.filter(Boolean).join('\n'), keyboard: [[{ text: 'Catat', callback_data: `p|${pendingId}|0` }, { text: 'Batal', callback_data: `p|${pendingId}|1` }]] };
+  }
+
+  /** /email */
+  const emailHow = () => ({ text: 'Mau tarik email bank dari tanggal berapa? Contoh: /email 30 nov' });
+  const emailAuto = () => ({ text: 'Email 7 hari terakhir sudah masuk sendiri. Untuk yang lebih lama, contoh: /email 30 nov' });
+  const emailTooOld = (days) => ({ text: `Aku bisa tarik email sampai ${days} hari ke belakang. Untuk yang lebih lama, kirim PDF mutasinya.` });
+  const emailFailed = () => ({ text: 'Gmail-nya gagal aku buka. Coba lagi beberapa menit lagi.' });
+  /** r = EmailIngest.run result */
+  function emailDone(r, since, today) {
+    const from = fmt_().dayMonth(since, today);
+    const n = r.written + r.merged + r.asked + r.unparsed;
+    if (!n) return { text: `Nggak ada email bank baru sejak ${from}.` };
+    const counts = [`${r.written} baru`, `${r.merged} sudah tercatat`];
+    if (r.asked) counts.push(`${r.asked} perlu kamu cek`);
+    if (r.unparsed) counts.push(`${r.unparsed} nggak kebaca`);
+    return { text: `Email bank sejak ${from}: ${counts.join(', ')}.` + (r.left ? `\nMasih ada ${r.left} email lagi. Kirim perintah yang sama sekali lagi.` : '') };
   }
   /** income_type (SplitRefund). */
   const INCOME_TYPES = ['Ganti patungan', 'Freelance', 'Jual barang', 'Lainnya'];
@@ -287,7 +340,7 @@ const Messages = (() => {
 
   const help = () => ({
     text: 'Ketik aja seperti chat:\n• kopi 18rb\n• parkir 5rb, makan siang 30rb bni\n• kemarin bensin 50rb cash\n' +
-      'Kirim foto struk atau screenshot mutasi, atau voice note.\nTransaksi myBCA masuk sendiri dari email.\n' +
+      'Kirim foto struk, screenshot mutasi, PDF mutasi, atau voice note.\nTransaksi myBCA masuk sendiri dari email. Yang lama: /email 30 nov\n' +
       'Salah catat? Bilang aja "yang tadi harusnya 25rb" atau tap tombol di kartunya.\n' +
       'Mau tahu sesuatu? Tanya aja: "minggu ini habis berapa buat makan?"',
   });
@@ -300,7 +353,7 @@ const Messages = (() => {
 
   const noAmount = () => ({ text: 'Aku nggak nemu nominal di situ. Contoh: kopi 18rb atau makan 25rb cash.' });
   const amountOnly = (amount) => ({ text: `${fmt_().rupiah(amount)} buat apa? Kirim dengan keterangannya, misal: kopi ${fmt_().rupiah(amount).slice(2)}.` });
-  const unsupported = () => ({ text: 'Aku cuma bisa baca teks, voice note, dan foto. Kirim salah satunya ya.' });
+  const unsupported = () => ({ text: 'Aku cuma bisa baca teks, voice note, foto, dan PDF. Kirim salah satunya ya.' });
   /** Anything unexpected that is not the AI: the row may already be written, so check before resending. */
   const failed = () => ({ text: 'Ada yang gagal di sisiku. Cek /last dulu: kalau belum tercatat, kirim ulang.' });
   const tapFailed = () => 'Gagal, coba tap lagi.';
@@ -620,6 +673,8 @@ const Messages = (() => {
     monthlyReport, reportBadMonth, billBroken, billHeading, billMatch, billDue, billSkipped, billSame, billList,
     balanceCard, summaryCard, summaryBadMonth, cashUsage, cashMatch, cashNoAccount, cashHeading, cashBigDiff, cashLater,
     cashAdjustmentNote, reviewEmpty, reviewHeader, reviewFlagged, reviewChecked, reviewCashAsk, withHeading,
+    moreInReview, pdfReading, pdfTooBig, pdfTooLong, pdfLocked, pdfSeen, pdfNotTransaction, pdfFailed, pdfEwallet, pdfWriting, pdfStopped, pdfCancelled, pdfAccount, pdfPreview,
+    emailHow, emailAuto, emailTooOld, emailFailed, emailDone,
     setupUi,
   };
 })();

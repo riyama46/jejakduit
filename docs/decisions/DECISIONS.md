@@ -40,3 +40,11 @@ v1.1.0 (2026-12-22), reasons and rejected alternatives in docs/changes/v1.1.0-re
 - **DEC-009 A recurring bill is written on its due date** and confirmed by the bank later.
 - **DEC-010 An unconfirmed recurring row matches bank data up to 5 days away.** Same amount and category merges and takes the bank's date; a similar amount or unclear category is asked. Ordinary rows keep the normal Dedup rules.
 - **DEC-011 Bills more than 7 days late are asked first**, at most the 3 latest due dates per bill.
+
+v1.2.0 (2026-12-22), reasons and rejected alternatives in docs/changes/v1.2.0-pdf-import/CHANGE.md:
+
+- **DEC-012 A PDF is previewed before anything is written**, with its rows added up against the totals it prints.
+- **DEC-013 PDFs are read page by page through OpenAI's Responses API** (`store: false`), because one UrlFetch request ends at about 60 seconds.
+- **DEC-014 Password-protected PDFs are refused**; Pal never types a bank password into the chat.
+- **DEC-015 One recorded row answers at most one document line** (`Dedup.matchLines`), for screenshots too.
+- **DEC-016 Older bank mails are read on request with /email**, not by widening the 15-minute job.

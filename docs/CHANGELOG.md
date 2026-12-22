@@ -5,6 +5,12 @@ Versioning: MAJOR = direction, positioning, information architecture or breaking
 ## [Unreleased]
 Semua di bawah ini sudah ada di main, tapi belum dipasang dan belum dirilis.
 ### Added
+- PDF (v1.2.0): mutasi/e-statement, daftar belanja, invoice, dan bukti transfer. Bot menampilkan ringkasan dan mencocokkan totalnya dulu; baru dicatat setelah [Catat].
+- `/email 30 nov` (v1.2.0): tarik email bank yang lebih lama dari 7 hari.
+### Fixed
+- Mutasi: dua baris bernominal sama di hari yang sama tidak lagi digabung ke satu catatan, dan baris mutasi kemarin tidak dianggap sama dengan baris hari ini.
+- Mutasi bulan lama tidak memundurkan tanggal "mutasi terakhir" di rekap.
+### Added (v1.1.0 dan sebelumnya)
 - Tagihan rutin (v1.1.0): baris di tab Recurring tercatat sendiri jam 07:00 di tanggal jatuh tempo, lalu dicocokkan dengan email/mutasi bank (±5 hari) supaya tetap satu baris. Nominal beda ditanya dulu, `/bills` menampilkan daftarnya.
 - Laporan bulanan (v1.1.0): otomatis tanggal 1 jam 08:00, atau `/report [bulan]`.
 - Ngobrol bebas: koreksi ("yang tadi harusnya 25rb", balas kartu dengan angka), hapus, dan tanya ("minggu ini habis berapa buat makan?", lanjut "kalau bulan lalu?"). Angka selalu dari Sheet.

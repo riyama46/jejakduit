@@ -49,6 +49,11 @@ const PhotoEntry = (() => {
       batch_id: 'S' + ph.file_unique_id, tg_file_id: ph.file_id, inbox_update_id: String(msg.update_id),
       raw_input: String(msg.caption || '[foto]').slice(0, 500),
     };
+    return fromDoc(doc, msg, deps, base, ctx);
+  }
+
+  /** Route a parsed document; PdfEntry uses it for invoices. */
+  function fromDoc(doc, msg, deps, base, ctx) {
     if (!doc || doc.doc_kind === 'other') { deps.tg.send(msg.chat_id, MSG().notTransaction()); return { status: 'done' }; }
     if (doc.currency && String(doc.currency).toUpperCase() !== 'IDR') { deps.tg.send(msg.chat_id, MSG().notRupiah()); return { status: 'done' }; }
     if (doc.doc_kind === 'mutasi') return MUT().handle(doc, msg, deps, base);
@@ -136,7 +141,7 @@ const PhotoEntry = (() => {
     return true;
   }
 
-  return { handle, answer };
+  return { handle, fromDoc, answer };
 })();
 
 if (typeof module !== 'undefined') module.exports = { PhotoEntry };

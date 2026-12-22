@@ -72,7 +72,7 @@ function makeGas({ tabs, mails = [], ai = {}, now = '2026-12-22T05:00:00Z' }) {
   const res = (code, body) => ({ getResponseCode: () => code, getContentText: () => (typeof body === 'string' ? body : JSON.stringify(body)), getBlob: () => ({ getContentType: () => 'image/jpeg', getBytes: () => [1], copyBlob() { return this; }, setName() { return this; } }) });
   const threads = mails.map((m) => ({
     addLabel: (l) => { labels[m.id] = l; },
-    getMessages: () => [{ getId: () => m.id, getFrom: () => m.from, getSubject: () => m.subject, getBody: () => m.body, getDate: () => new Date(now) }],
+    getMessages: () => [{ getId: () => m.id, getFrom: () => m.from, getSubject: () => m.subject, getBody: () => m.body, getDate: () => new Date(m.at || now) }],
   }));
   const trigger = (fn) => { const b = { timeBased: () => b, everyMinutes: () => b, onWeekDay: () => b, onMonthDay: () => b, atHour: () => b, nearMinute: () => b, everyDays: () => b, create: () => triggers.push({ getHandlerFunction: () => fn }) }; return b; };
   Object.assign(ctx, {
@@ -88,15 +88,23 @@ function makeGas({ tabs, mails = [], ai = {}, now = '2026-12-22T05:00:00Z' }) {
       formatDate: (d, tz, f) => { if (f !== 'HH:mm') throw new Error('fmt'); return new Date(d.getTime() + (d.getUTCFullYear() < 1924 ? LMT : WIB)).toISOString().slice(11, 16); },
     },
     UrlFetchApp: {
+      fetchAll(reqs) { return reqs.map((r) => this.fetch(r.url, r)); },
       fetch(url, o = {}) {
         if (url.includes('audio/transcriptions')) return res(200, { text: ai.voice });
         if (url.includes('openai.com/v1/models')) return res(200, {});
+        if (url.includes('openai.com/v1/responses')) {
+          const p = JSON.parse(o.payload); const page = Number((p.input[0].content.match(/HALAMAN (\d+)/) || [])[1]);
+          return res(200, { status: 'completed', output: [{ type: 'message', content: [{ type: 'output_text', text: JSON.stringify(page ? { rows: ai.pdf.pages[page - 1] } : ai.pdf.head) }] }] });
+        }
         if (url.includes('openai.com')) {
           const img = String(o.payload).includes('image_url');
           return res(200, { choices: [{ message: { content: JSON.stringify(img ? ai.image : ai.text) } }] });
         }
         if (url.endsWith('/exec')) return res(200, 'ok');
-        if (url.includes('/file/bot')) return res(200, '');
+        if (url.includes('/file/bot')) {
+          const r = res(200, ''); const b = r.getBlob();
+          return ai.pdf ? Object.assign(r, { getBlob: () => Object.assign(b, { getBytes: () => Array.from(Buffer.from('%PDF-1.7')) }) }) : r;
+        }
         const method = url.split('/').pop(); const p = JSON.parse(o.payload);
         tg.push(Object.assign({ method }, p));
         const result = { getMe: { username: 'dev_bot' }, getUpdates: [{ message: { chat: { id: 42, type: 'private' } } }], sendMessage: { message_id: ++mid }, getFile: { file_path: 'f' } }[method] || {};
@@ -113,6 +121,7 @@ function makeGas({ tabs, mails = [], ai = {}, now = '2026-12-22T05:00:00Z' }) {
     rows: (n) => sheets[n].objects(),
     say: (text) => post({ message: { message_id: ++mid, date: at, chat: { id: 42, type: 'private' }, text } }),
     photo: (caption) => post({ message: { message_id: ++mid, date: at, chat: { id: 42, type: 'private' }, photo: [{ file_id: 'F' + mid, file_unique_id: 'U' + mid }], caption } }),
+    pdf: (caption) => post({ message: { message_id: ++mid, date: at, chat: { id: 42, type: 'private' }, caption, document: { file_id: 'D' + mid, file_unique_id: 'DU' + mid, mime_type: 'application/pdf', file_name: 'mutasi.pdf', file_size: 1000 } } }),
     voice: () => post({ message: { message_id: ++mid, date: at, chat: { id: 42, type: 'private' }, voice: { file_id: 'V' + mid, duration: 4 } } }),
     tap: (card, label) => {
       const b = card.reply_markup.inline_keyboard.flat().find((x) => x.text.includes(label));
