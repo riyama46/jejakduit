@@ -142,7 +142,7 @@ describe('whole bundle on simulated Google services', () => {
     expect(g.say('/email 1 des').last.text).toMatch(/^Email bank sejak 1 Des: \d+ baru/);
     const total = g.rows('Transactions').length;
     expect(total).toBeGreaterThan(n);
-    expect(g.props.EMAIL_SEEN).not.toContain('"new"');
+    expect(g.props.EMAIL_SEEN_2).not.toContain('"new"');
     expect(g.say('/email 1 des').last.text).toBe('Nggak ada email bank baru sejak 1 Des.');
     expect(g.rows('Transactions')).toHaveLength(total);
     expect(errors()).toEqual([]);
