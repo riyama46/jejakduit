@@ -39,7 +39,7 @@ const OpenAI = (() => {
               type: 'object', additionalProperties: false,
               required: ['metric', 'period', 'from', 'to', 'compare_to', 'compare_from', 'compare_to_date', 'category_ids', 'search', 'account', 'nature'],
               properties: {
-                nature: label_('Hanya kalau Pal bertanya soal need/kebutuhan atau want/keinginan. Dua-duanya ditanya = dua query.'),
+                nature: label_('Hanya kalau Pal bertanya soal need/kebutuhan atau want/keinginan. Dua-duanya ditanya = dua query. Kata makan, kopi atau jajan saja bukan label.'),
                 metric: { type: 'string', enum: Ask.METRICS, description: 'spent = pengeluaran, earned = pemasukan, list = tampilkan transaksi, balance = saldo, review = yang perlu dicek' },
                 period: { type: 'string', enum: Ask.PERIODS, description: 'this_month kalau tidak disebut. custom = isi from dan to.' },
                 from: Object.assign(nullable('string'), { description: 'YYYY-MM-DD, hanya untuk custom' }), to: nullable('string'),

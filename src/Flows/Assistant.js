@@ -35,7 +35,8 @@ const Assistant = (() => {
 
   /** @return {boolean} true when something was answered */
   function handle(parsed, rows, msg, ctx, deps, opts) {
-    const edits = (parsed.edits || []).slice(0, RECENT);
+    const named = NT().stated(msg.text); // a label Pal did not name is the AI's guess, never a correction
+    const edits = (parsed.edits || []).slice(0, RECENT).map((e) => (named ? e : Object.assign({}, e, { nature: null })));
     const queries = (parsed.queries || []).slice(0, 3);
     if (edits.length) edit_(edits, rows, msg, ctx, deps, opts);
     if (queries.length) query_(queries, msg, ctx, deps, opts);
@@ -154,7 +155,9 @@ const Assistant = (() => {
   // ---- questions ----
   function query_(queries, msg, ctx, deps, opts) {
     const answered = [];
-    queries.forEach((raw) => {
+    const last = deps.store.recallAsk();
+    queries.forEach((q0) => {
+      const raw = ASK().ground(q0, msg.text, last);
       const q = ASK().normalize(raw, ctx, opts.today);
       if (!q) { deps.tg.send(msg.chat_id, MSG().askUnclear()); return; }
       answered.push(raw);
