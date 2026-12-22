@@ -1,13 +1,13 @@
 /**
  * Gmail for EmailIngest. Bank mails of the same subject get threaded by Gmail, and labels are
- * per thread, so "already processed" is tracked per message id in Script Properties (EMAIL_SEEN,
+ * per thread, so "already processed" is tracked per message id in Script Properties (EMAIL_SEEN_2,
  * pruned after 10 days); labels stay as a visible trail (DECISIONS B-004).
  * Labels are jejakduit/* on production and jejakduit-dev/* when the Sheet name contains "Dev".
  */
 const Gmail = (() => {
   const QUERY = 'from:(bca@bca.co.id OR wondr@bni.co.id) newer_than:7d';
   const FROM = /bca@bca\.co\.id|wondr@bni\.co\.id/i;
-  const SEEN_KEY = 'EMAIL_SEEN';
+  const SEEN_KEY = 'EMAIL_SEEN_2'; // new name after the parser fix of 2026-12-22: mails it could not read are read again
   const KEEP_DAYS = 10;
   const threads_ = {};
 
