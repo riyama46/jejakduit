@@ -64,6 +64,17 @@ const Store = (() => {
   function openPending() { return Sheets.readAll('Pending').filter((r) => r.status === 'open'); }
   function expirePending(id) { Lock.withLock(() => Sheets.updateBy('Pending', 'id', id, { status: 'expired', resolved_at: DateWib.iso(new Date()) })); }
   function errorsSince(iso) { const t = Date.parse(iso); return Sheets.readAll('ErrorLog').filter((r) => Date.parse(String(r.at)) >= t); }
+  /** Accounts rows {account, balance, liquid}; balance is the Sheet formula, never computed here. */
+  function balances() { return Sheets.readAll('Accounts').map((a) => ({ account: a.account, balance: a.balance, liquid: a.liquid })); }
+  /** EmailIngest parse failures (ErrorLog kind parse_email) of the last 7 days: [{bank, subject, at}]. */
+  function unparsedEmails() {
+    const since = DateWib.iso(new Date(Date.now() - 7 * 86400000));
+    return Sheets.readAll('ErrorLog').filter((r) => r.kind === 'parse_email' && String(r.at) >= since).map((r) => {
+      let c = {};
+      try { c = JSON.parse(r.context_json || '{}'); } catch (e) { c = {}; }
+      return { bank: String(r.message || '').split(' ')[0], subject: c.subject || '', at: String(r.at) };
+    });
+  }
   function getPending(id) { return Sheets.readAll('Pending').find((r) => r.id === id) || null; }
   function setPendingMessage(id, mid) { Lock.withLock(() => Sheets.updateBy('Pending', 'id', id, { tg_message_id: mid })); }
   function resolvePending(id, answer) {
@@ -103,6 +114,6 @@ const Store = (() => {
   return {
     upsertRule, markVoided, canRestore, rememberCard, cardIds,
     context, setState, bumpCounter, transactionsSince, getTransaction, appendTransactions, updateTransaction,
-    addPending, getPending, pendingByKind, openPending, expirePending, errorsSince, setPendingMessage, resolvePending, logError, inboxSeen, inboxStart, inboxFinish,
+    addPending, getPending, pendingByKind, openPending, expirePending, errorsSince, balances, unparsedEmails, setPendingMessage, resolvePending, logError, inboxSeen, inboxStart, inboxFinish,
   };
 })();

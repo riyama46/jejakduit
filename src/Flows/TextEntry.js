@@ -1,7 +1,7 @@
 /**
  * Flow TextEntry (APP_FLOW §3 "Catat dari teks"), steps 4–10, plus the answers to its
  * QuestionCards (amount_suspicious, possible_duplicate).
- * Router has already done steps 1–3 (auth, Inbox dedup, commands).
+ * Router has already done steps 1–2 (auth, Inbox dedup, commands); step 3 hands a bare number to CashCheck.
  * All IO goes through deps = {store, tg, ai, now} so the flow is testable in Node.
  */
 const TextEntry = (() => {
@@ -12,6 +12,7 @@ const TextEntry = (() => {
   const DD = () => (typeof Dedup !== 'undefined' ? Dedup : require('../Core/Dedup.js').Dedup);
   const LG = () => (typeof Ledger !== 'undefined' ? Ledger : require('./Ledger.js').Ledger);
   const MSG = () => (typeof Messages !== 'undefined' ? Messages : require('../Messages.js').Messages);
+  const CC = () => (typeof CashCheck !== 'undefined' ? CashCheck : require('./CashCheck.js').CashCheck);
 
   const TYPES = ['expense', 'income', 'transfer'];
 
@@ -94,6 +95,11 @@ const TextEntry = (() => {
    * @return {{status:'done'|'error', error?:string}}
    */
   function handle(msg, deps0) {
+    // Step 3: a bare number answers an open cash_check Pending (flow CashCheck). Typed text only.
+    if (!msg.source) {
+      const cash = CC().textAnswer(msg, deps0);
+      if (cash) return cash;
+    }
     const deps = withHeading_(msg, deps0);
     const ctx = deps.store.context();
     const today = D().ymd(D().fromUnix(msg.date));
