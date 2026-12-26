@@ -2,7 +2,7 @@
 doc: APP_FLOW
 app: JejakDuit
 tier: standard
-version: 1.3.0
+version: 1.3.1
 status: current
 last_updated: 2026-12-26
 last_change: changes/archive/2026-12-26-v1.3.0-need-want
@@ -111,6 +111,7 @@ Dipakai oleh Text/Photo/Email/Mutasi untuk akun bank (BCA, BNI, Jago). Cash tida
    - ≥2 kandidat atau kandidat beda arah/akun meragukan → **jangan tulis**; buat Pending `kind=possible_duplicate` + QuestionCard "Ada 2 transaksi Rp18.000 di BCA tanggal 11 Des. Ini yang mana?" [Baris A] [Baris B] [Transaksi baru].
 4. Foto yang sama dikirim dua kali (hash `file_unique_id` sama) → "Foto ini sudah pernah aku catat" + tidak ada baris baru.
 5. **Dokumen berisi banyak baris (mutasi, PDF):** satu catatan hanya boleh cocok dengan satu baris dokumen. Baris bernominal dan hari yang sama dipasangkan satu-satu; dua baris mutasi beda hari bukan transaksi yang sama.
+   - **Catatan screenshot yang tanggalnya salah:** baris `statement` yang belum verified, berada di dalam periode dokumen, dan tidak punya pasangan di hari itu dicocokkan dengan baris dokumen bernominal sama sampai ±7 hari. Nama mirip dan pasangannya cuma satu → digabung, tanggal dan jam ikut mutasi. Selain itu → QuestionCard `possible_duplicate`.
 6. **Baris `recurring` yang belum verified** dicocokkan sampai ±5 hari. Nominal sama dan kategori cocok → digabung dan `txn_date` ikut tanggal bank. Nominal sama tapi kategori lain, atau nominal mirip → QuestionCard `bill_match`.
 7. Kartu hasil penggabungan punya tombol [Bukan, catat baru] untuk pembelian kedua dengan nominal sama di hari yang sama.
 
