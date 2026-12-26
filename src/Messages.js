@@ -148,6 +148,8 @@ const Messages = (() => {
     const when = cand.txn_date === opts.today ? 'hari ini' : `tanggal ${F.dateShort(cand.txn_date, opts.today)}`;
     const what = F.cap(cand.note || cand.merchant || '').slice(0, 40);
     const live = matches.filter(Boolean).length;
+    const day = (m) => String(m.txn_date).slice(0, 10);
+    const off = matches.some((m) => m && day(m) !== String(cand.txn_date).slice(0, 10));
     const newBtn = { text: 'Transaksi baru', callback_data: `p|${pendingId}|${DUP_NEW}` };
     if (!live) {
       return {
@@ -157,10 +159,13 @@ const Messages = (() => {
     }
     // One button per line, so the time and name stay readable on a phone.
     const keyboard = matches.map((m, i) => m && [{
-      text: `${m.txn_time || F.dateShort(m.txn_date, opts.today)} ${F.cap(m.note || m.merchant || '')}`.trim().slice(0, 40),
+      text: `${(!off && m.txn_time) || F.dateShort(day(m), opts.today)} ${F.cap(m.note || m.merchant || '')}`.trim().slice(0, 40),
       callback_data: `p|${pendingId}|${i}`,
     }]).filter(Boolean).slice(0, 5);
     keyboard.push([newBtn]);
+    if (off) {
+      return { text: `${what ? F.esc(what) + ' ' : ''}${F.rupiah(cand.amount)} di ${F.esc(cand.account)} ${when} belum tercatat, tapi ada ${live} catatan dengan nominal sama di tanggal lain. Sama dengan yang ini?`, keyboard };
+    }
     return {
       text: `Ada ${live} transaksi ${F.rupiah(cand.amount)} di ${F.esc(cand.account)} ${when}. Yang ini${what ? ` ("${F.esc(what)}")` : ''} sama dengan yang mana?`,
       keyboard,
@@ -248,9 +253,10 @@ const Messages = (() => {
     if (info.ask) counts.push(`${info.ask} perlu kamu cek`);
     if (info.skipped) counts.push(`${info.skipped} dilewati (masih pending)`);
     if (info.unreadable) counts.push(`${info.unreadable} nggak kebaca`);
-    const head = `${docTitle_(info, opts.today)}: ${info.total} baris.\n${counts.join(', ')}.`;
+    const head = `${docTitle_(info, opts.today)}: ${info.total} baris.\n${counts.join(', ')}.${info.moved ? '\n' + moved_(info.moved, 'aku betulkan') : ''}`;
     return rows.length ? withHeading(head, mutasiRows(rows, opts)) : { text: head };
   }
+  const moved_ = (n, verb) => `${n} catatan lama tanggalnya salah, ${verb} sesuai mutasi.`;
   /** "Mutasi BCA 4–10 Des" / "Transaksi PDF BCA 4–10 Des" */
   function docTitle_(info, today) {
     const F = fmt_();
@@ -294,7 +300,7 @@ const Messages = (() => {
     if (info.ask) counts.push(`${info.ask} perlu kamu cek`);
     if (info.unreadable) counts.push(`${info.unreadable} nggak kebaca`);
     const sums = [info.out ? `Keluar ${F.rupiah(info.out)}` : '', info.in ? `masuk ${F.rupiah(info.in)}` : ''].filter(Boolean).join(', ');
-    const lines = [`${docTitle_(info, x.today)}: ${info.total} baris.`, sums ? F.cap(sums) + '.' : '', counts.join(', ') + '.'];
+    const lines = [`${docTitle_(info, x.today)}: ${info.total} baris.`, sums ? F.cap(sums) + '.' : '', counts.join(', ') + '.', info.moved ? moved_(info.moved, 'nanti aku betulkan') : ''];
     if (x.failed && x.failed.length) lines.push(`Halaman ${x.failed.join(', ')} gagal dibaca. Kalau mau lengkap, batalkan lalu kirim ulang.`);
     else if (x.check.state === 'ok') lines.push('Jumlahnya cocok dengan total di PDF ✓');
     else if (x.check.state === 'off') lines.push(`Jumlahnya selisih ${F.rupiah(x.check.diff)} dari total di PDF, jadi mungkin ada baris yang salah kebaca. Cek dulu sebelum dicatat.`);

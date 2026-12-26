@@ -58,6 +58,26 @@ describe('Dedup.matchLines', () => {
     expect(kinds([line('2026-11-22')], old)).toEqual(['new']);
     expect(kinds([line('2026-11-22')], [known('T1', '2026-11-21', 18000, { source: 'email' })])).toEqual(['T1']);
   });
+  describe('a screenshot row with a wrong date', () => {
+    const shot = (id, date, amount, merchant, extra) => known(id, date, amount, Object.assign({ source: 'statement', merchant, note: '' }, extra));
+    const doc = (...lines) => [line('2026-11-01', { amount: 1 }), ...lines, line('2026-11-30', { amount: 2 })];
+    const mid = (cands, rows) => kinds(cands, rows).slice(1, -1);
+    it('same name -> merged, also with one misread letter', () => {
+      expect(mid(doc(line('2026-11-12', { merchant: 'IDM INDOMARET D' })), [shot('T1', '2026-11-14', 18000, 'IDM INDONARET D')])).toEqual(['T1']);
+      expect(mid(doc(line('2026-11-12', { note: 'TRANSAKSI DEBIT QR 014 APOTEK K24' })), [shot('T1', '2026-11-14', 18000, 'APOTEK K24 PEKAPURAN')])).toEqual(['T1']);
+    });
+    it('other name, or two lines for one row -> asked', () => {
+      expect(mid(doc(line('2026-11-12', { merchant: 'TOKO A' })), [shot('T1', '2026-11-14', 18000, 'WARUNG B')])).toEqual(['ambiguous']);
+      expect(mid(doc(line('2026-11-12', { merchant: 'TOKO ABADI' }), line('2026-11-16', { merchant: 'TOKO ABADI' })), [shot('T1', '2026-11-14', 18000, 'TOKO ABADI')])).toEqual(['ambiguous', 'ambiguous']);
+    });
+    it('a row with its own line, at the edge of the period, confirmed, or far away is left alone', () => {
+      const l = line('2026-11-12', { merchant: 'TOKO ABADI' });
+      expect(mid(doc(l, line('2026-11-14', { merchant: 'TOKO ABADI' })), [shot('T1', '2026-11-14', 18000, 'TOKO ABADI')])).toEqual(['new', 'T1']);
+      expect(kinds([l, line('2026-11-14', { amount: 5 })], [shot('T1', '2026-11-14', 18000, 'TOKO ABADI')])).toEqual(['new', 'new']);
+      expect(mid(doc(l), [shot('T1', '2026-11-14', 18000, 'TOKO ABADI', { verified: true })])).toEqual(['new']);
+      expect(mid(doc(l), [shot('T1', '2026-11-25', 18000, 'TOKO ABADI')])).toEqual(['new']);
+    });
+  });
 });
 
 function setup(h0, pages, opts = {}) {
@@ -89,6 +109,22 @@ describe('PdfEntry', () => {
     h.tap('p|P0001|0');
     expect(h.tx).toHaveLength(2);
     expect(h.counters['llm_calls_2026-12']).toBe('2');
+  });
+  it('a screenshot row with a wrong date gets the date of the statement, once', () => {
+    const shot = (id, merchant, amount) => known(id, '2026-11-14', amount, { source: 'statement', merchant, note: '', txn_time: '09:29' });
+    const pages = [{ page: 1, rows: [row(2, 11, 1000), row(12, 11, 13900, { who: 'ALFAMART REGULAR D' }), row(13, 11, 20000, { who: 'MYTELKOMSEL' }), row(28, 11, 2000)] }];
+    const h = setup(head(), pages, { rows: [shot('T0001', 'ALFAMART REGULAR D', 13900), shot('T0002', 'Pulsa', 20000)] });
+    h.pdf();
+    expect(h.last().text).toContain('2 baru, 1 sudah tercatat, 1 perlu kamu cek.\n1 catatan lama tanggalnya salah, nanti aku betulkan sesuai mutasi.');
+    h.tap('p|P0001|0');
+    expect(h.tx).toHaveLength(4);
+    expect(h.tx[0]).toMatchObject({ txn_date: '2026-11-12', txn_time: '', verified: true, category_id: 'food' });
+    expect(h.last().text).toContain('ada 1 catatan dengan nominal sama di tanggal lain');
+    expect(h.last().keyboard[0][0].text).toContain('14 Nov');
+    h.tap('p|P0002|0');
+    expect(h.tx[1]).toMatchObject({ txn_date: '2026-11-13', verified: true });
+    h.pdf();
+    expect(h.last().text).toContain('0 baru, 4 sudah tercatat.');
   });
   it('[Batal] writes nothing', () => {
     const h = setup(head(), [{ page: 1, rows: [row(23, 11, 18000)] }]);

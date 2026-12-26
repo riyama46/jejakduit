@@ -61,3 +61,7 @@ v1.3.0 (2026-12-22), reasons and rejected alternatives in docs/changes/archive/2
 v1.3.0 release (2026-12-26):
 
 - **DEC-023 The Dev Sheet became the live Sheet** (Pal's choice), renamed to "JejakDuit". Every row of the old Sheet was already in it, the bot needed no reinstall, and the n8n workflow keeps writing only to the old Sheet. Rejected: copying the data into the old Sheet, where n8n could still write the monthly KPR row.
+
+v1.3.1 (2026-12-26):
+
+- **DEC-024 A leftover screenshot row inside a statement's period is probably misdated.** Screenshots without a visible date were saved with the day they were read. A statement lists every line of its days, so an unconfirmed row that no line claims is paired with an unmatched line of the same amount up to 7 days away: same name and one way to pair merges and takes the bank's date, anything else is asked. Rows at the first and last day are left out, because a statement or screenshot can start mid-day. Rejected: a wider date tolerance for every line (two real purchases would merge).

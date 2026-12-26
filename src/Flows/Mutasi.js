@@ -51,7 +51,7 @@ const Mutasi = (() => {
       categories: ctx.categories, rules: ctx.rules, locationWords: LG().parseJson(ctx.state.location_words, []),
       ownerPatterns: CLS().ownerPatterns(ctx.state.owner_name_patterns), account, batchId: base.batch_id, nowIso, fileId: base.tg_file_id,
     };
-    const info = { account, mode, total: 0, verified: 0, fresh: 0, ask: 0, skipped: 0, unreadable: 0, from: '', to: '', in: 0, out: 0 };
+    const info = { account, mode, total: 0, verified: 0, moved: 0, fresh: 0, ask: 0, skipped: 0, unreadable: 0, from: '', to: '', in: 0, out: 0 };
     const toWrite = []; const merged = []; const questions = []; const unreadable = []; const items = [];
 
     (doc.transactions || []).forEach((t) => {
@@ -73,7 +73,7 @@ const Mutasi = (() => {
     const dopts = mode === 'list' ? { bankAccounts: BANKS.concat([account]) } : undefined;
     LG().matchAll(items, deps, dopts).forEach((s, i) => {
       const { row, ask } = items[i];
-      if (s.kind === 'merge') { info.verified++; merged.push(s); return; }
+      if (s.kind === 'merge') { info.verified++; if (s.before.source === 'statement' && s.patch.txn_date) info.moved++; merged.push(s); return; }
       if (s.kind === 'ambiguous') { info.ask++; questions.push({ kind: 'match', row, s }); return; }
       if (ask === 'self_transfer_target' || ask === 'self_transfer_source') { info.ask++; questions.push({ kind: ask, row }); return; }
       if (ask === 'income_type') info.ask++;

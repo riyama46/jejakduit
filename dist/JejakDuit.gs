@@ -552,6 +552,7 @@ const DateWib = (() => {
 const Dedup = (() => {
   const RC = () => (typeof Recurring !== 'undefined' ? Recurring : require('./Recurring.js').Recurring);
   const truthy_ = (v) => v === true || String(v).toUpperCase() === 'TRUE';
+  const STRAY_DAYS = 7;
   const BANK_ACCOUNTS = ['BCA', 'BNI', 'Jago'];
   const pad = (n) => String(n).padStart(2, '0');
 
@@ -633,7 +634,51 @@ const Dedup = (() => {
       if (same.length <= groups[k].length) same.forEach((r, n) => take(groups[k][n], { kind: 'merge', matches: [r] }));
     });
     cands.forEach((c, i) => { if (!out[i]) take(i, findMatches(c, free(), opts)); });
+    matchStrays_(cands, out, free);
     return out;
+  }
+
+  /**
+   * Rows read from a screenshot can carry a wrong date (it showed none). A statement lists every line of its
+   * days, so such a row strictly inside its period that no line claimed is probably the same transaction as an
+   * unmatched line of that amount a few days off. Same name and only one way to pair them: merge, else ask (DEC-024).
+   */
+  function matchStrays_(cands, out, free) {
+    const days = cands.filter((c) => c.source === 'statement').map((c) => ymd_(c.txn_date)).sort();
+    if (!days.length) return;
+    const strays = free().filter((r) => isStray_(r) && ymd_(r.txn_date) > days[0] && ymd_(r.txn_date) < days[days.length - 1]);
+    const open = [];
+    cands.forEach((c, i) => {
+      if (out[i].kind !== 'new' || c.source !== 'statement') return;
+      const dir = c.direction || (c.type === 'income' ? 'in' : 'out');
+      const near = strays.filter((r) => Number(r.amount) === Number(c.amount) && directionOn_(r, c.account) === dir
+        && dayDiff_(ymd_(r.txn_date), ymd_(c.txn_date)) <= STRAY_DAYS);
+      if (near.length) open.push({ i, near, named: near.filter((r) => sameName_(c, r)) });
+    });
+    const claims = (r) => open.filter((o) => o.named.indexOf(r) >= 0).length;
+    const merged = open.filter((o) => o.named.length === 1 && claims(o.named[0]) === 1);
+    const used = merged.map((o) => o.named[0]);
+    merged.forEach((o) => { out[o.i] = { kind: 'merge', matches: o.named }; });
+    open.filter((o) => merged.indexOf(o) < 0).forEach((o) => {
+      const left = o.near.filter((r) => used.indexOf(r) < 0);
+      if (left.length) out[o.i] = { kind: 'ambiguous', matches: left };
+    });
+  }
+
+  /** Read from a screenshot and never confirmed by the bank, so its date may be a guess. */
+  const isStray_ = (r) => r.status === 'ok' && r.source === 'statement' && !truthy_(r.verified);
+
+  /** At least half of the row's name words appear in the statement line; one wrong letter is a misread. */
+  function sameName_(c, r) {
+    const words = (s) => String(s || '').toUpperCase().replace(/['’`]/g, '').split(/[^A-Z0-9]+/).filter((w) => w.length > 2 && /[A-Z]/.test(w));
+    const line = words([c.merchant, c.note].filter(Boolean).join(' '));
+    const name = words(r.merchant || r.note);
+    return name.length > 0 && name.filter((w) => line.some((x) => alike_(w, x))).length * 2 >= name.length;
+  }
+  function alike_(a, b) {
+    if (a === b) return true;
+    if (a.length < 5 || a.length !== b.length) return false;
+    return a.split('').filter((ch, i) => ch !== b[i]).length === 1;
   }
 
   /** A bill written on its due date and not seen by the bank yet may show up some days off (DEC-010). */
@@ -667,6 +712,9 @@ const Dedup = (() => {
       Object.assign(patch, { verified: true, verified_by: verifiedBy, verified_at: nowIso });
       // Our due date was a plan; the bank's date is what happened (and what the next mutasi will show).
       if (existing.source === 'recurring' && !blank_(cand.txn_date) && ymd_(existing.txn_date) !== ymd_(cand.txn_date)) patch.txn_date = ymd_(cand.txn_date);
+    }
+    if (source === 'statement' && isStray_(existing) && !blank_(cand.txn_date) && ymd_(existing.txn_date) !== ymd_(cand.txn_date)) {
+      Object.assign(patch, { txn_date: ymd_(cand.txn_date), txn_time: cand.txn_time || '' });
     }
     return patch;
   }
@@ -2296,7 +2344,7 @@ const Mutasi = (() => {
       categories: ctx.categories, rules: ctx.rules, locationWords: LG().parseJson(ctx.state.location_words, []),
       ownerPatterns: CLS().ownerPatterns(ctx.state.owner_name_patterns), account, batchId: base.batch_id, nowIso, fileId: base.tg_file_id,
     };
-    const info = { account, mode, total: 0, verified: 0, fresh: 0, ask: 0, skipped: 0, unreadable: 0, from: '', to: '', in: 0, out: 0 };
+    const info = { account, mode, total: 0, verified: 0, moved: 0, fresh: 0, ask: 0, skipped: 0, unreadable: 0, from: '', to: '', in: 0, out: 0 };
     const toWrite = []; const merged = []; const questions = []; const unreadable = []; const items = [];
 
     (doc.transactions || []).forEach((t) => {
@@ -2318,7 +2366,7 @@ const Mutasi = (() => {
     const dopts = mode === 'list' ? { bankAccounts: BANKS.concat([account]) } : undefined;
     LG().matchAll(items, deps, dopts).forEach((s, i) => {
       const { row, ask } = items[i];
-      if (s.kind === 'merge') { info.verified++; merged.push(s); return; }
+      if (s.kind === 'merge') { info.verified++; if (s.before.source === 'statement' && s.patch.txn_date) info.moved++; merged.push(s); return; }
       if (s.kind === 'ambiguous') { info.ask++; questions.push({ kind: 'match', row, s }); return; }
       if (ask === 'self_transfer_target' || ask === 'self_transfer_source') { info.ask++; questions.push({ kind: ask, row }); return; }
       if (ask === 'income_type') info.ask++;
@@ -4440,6 +4488,8 @@ const Messages = (() => {
     const when = cand.txn_date === opts.today ? 'hari ini' : `tanggal ${F.dateShort(cand.txn_date, opts.today)}`;
     const what = F.cap(cand.note || cand.merchant || '').slice(0, 40);
     const live = matches.filter(Boolean).length;
+    const day = (m) => String(m.txn_date).slice(0, 10);
+    const off = matches.some((m) => m && day(m) !== String(cand.txn_date).slice(0, 10));
     const newBtn = { text: 'Transaksi baru', callback_data: `p|${pendingId}|${DUP_NEW}` };
     if (!live) {
       return {
@@ -4449,10 +4499,13 @@ const Messages = (() => {
     }
     // One button per line, so the time and name stay readable on a phone.
     const keyboard = matches.map((m, i) => m && [{
-      text: `${m.txn_time || F.dateShort(m.txn_date, opts.today)} ${F.cap(m.note || m.merchant || '')}`.trim().slice(0, 40),
+      text: `${(!off && m.txn_time) || F.dateShort(day(m), opts.today)} ${F.cap(m.note || m.merchant || '')}`.trim().slice(0, 40),
       callback_data: `p|${pendingId}|${i}`,
     }]).filter(Boolean).slice(0, 5);
     keyboard.push([newBtn]);
+    if (off) {
+      return { text: `${what ? F.esc(what) + ' ' : ''}${F.rupiah(cand.amount)} di ${F.esc(cand.account)} ${when} belum tercatat, tapi ada ${live} catatan dengan nominal sama di tanggal lain. Sama dengan yang ini?`, keyboard };
+    }
     return {
       text: `Ada ${live} transaksi ${F.rupiah(cand.amount)} di ${F.esc(cand.account)} ${when}. Yang ini${what ? ` ("${F.esc(what)}")` : ''} sama dengan yang mana?`,
       keyboard,
@@ -4540,9 +4593,10 @@ const Messages = (() => {
     if (info.ask) counts.push(`${info.ask} perlu kamu cek`);
     if (info.skipped) counts.push(`${info.skipped} dilewati (masih pending)`);
     if (info.unreadable) counts.push(`${info.unreadable} nggak kebaca`);
-    const head = `${docTitle_(info, opts.today)}: ${info.total} baris.\n${counts.join(', ')}.`;
+    const head = `${docTitle_(info, opts.today)}: ${info.total} baris.\n${counts.join(', ')}.${info.moved ? '\n' + moved_(info.moved, 'aku betulkan') : ''}`;
     return rows.length ? withHeading(head, mutasiRows(rows, opts)) : { text: head };
   }
+  const moved_ = (n, verb) => `${n} catatan lama tanggalnya salah, ${verb} sesuai mutasi.`;
   /** "Mutasi BCA 4–10 Des" / "Transaksi PDF BCA 4–10 Des" */
   function docTitle_(info, today) {
     const F = fmt_();
@@ -4586,7 +4640,7 @@ const Messages = (() => {
     if (info.ask) counts.push(`${info.ask} perlu kamu cek`);
     if (info.unreadable) counts.push(`${info.unreadable} nggak kebaca`);
     const sums = [info.out ? `Keluar ${F.rupiah(info.out)}` : '', info.in ? `masuk ${F.rupiah(info.in)}` : ''].filter(Boolean).join(', ');
-    const lines = [`${docTitle_(info, x.today)}: ${info.total} baris.`, sums ? F.cap(sums) + '.' : '', counts.join(', ') + '.'];
+    const lines = [`${docTitle_(info, x.today)}: ${info.total} baris.`, sums ? F.cap(sums) + '.' : '', counts.join(', ') + '.', info.moved ? moved_(info.moved, 'nanti aku betulkan') : ''];
     if (x.failed && x.failed.length) lines.push(`Halaman ${x.failed.join(', ')} gagal dibaca. Kalau mau lengkap, batalkan lalu kirim ulang.`);
     else if (x.check.state === 'ok') lines.push('Jumlahnya cocok dengan total di PDF ✓');
     else if (x.check.state === 'off') lines.push(`Jumlahnya selisih ${F.rupiah(x.check.diff)} dari total di PDF, jadi mungkin ada baris yang salah kebaca. Cek dulu sebelum dicatat.`);

@@ -4,6 +4,10 @@ Versioning: MAJOR = direction, positioning, information architecture or breaking
 
 ## [Unreleased]
 
+## [1.3.1] - 2026-12-26
+### Fixed
+- Mutasi dan PDF: catatan dari screenshot yang tanggalnya salah tidak lagi masuk dua kali. Kalau namanya cocok, tanggalnya dibetulkan; kalau ragu, bot bertanya.
+
 ## [1.3.0] - 2026-12-26
 Rilis pertama. Isinya v1.0 sampai v1.3.0.
 ### Added
