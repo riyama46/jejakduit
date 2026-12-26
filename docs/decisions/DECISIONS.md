@@ -35,13 +35,13 @@ Additions beyond spec v1.0, each in its own commit:
 - **UX-8 Plain words** saldo, undo/batal, rekap, bantuan, cek cash = the command, only as the whole message.
 - **UX-9 Plain-language chat (Flows/Assistant, Core/Ask).** One AI call per message returns items, edits, queries and a reply. Every figure in an answer is computed from the Sheet; a chat reply that contains a figure is dropped. Edits show before/after with [Balikin seperti semula]. The prompt now includes the last 8 transactions (date, amount, account, category, note) so "yang tadi" can be resolved; balances are never sent. The last question is kept for 30 minutes in CacheService for follow-ups.
 
-v1.1.0 (2026-12-22), reasons and rejected alternatives in docs/changes/v1.1.0-recurring-monthly-report/CHANGE.md:
+v1.1.0 (2026-12-22), reasons and rejected alternatives in docs/changes/archive/2026-12-26-v1.1.0-recurring-monthly-report/CHANGE.md:
 
 - **DEC-009 A recurring bill is written on its due date** and confirmed by the bank later.
 - **DEC-010 An unconfirmed recurring row matches bank data up to 5 days away.** Same amount and category merges and takes the bank's date; a similar amount or unclear category is asked. Ordinary rows keep the normal Dedup rules.
 - **DEC-011 Bills more than 7 days late are asked first**, at most the 3 latest due dates per bill.
 
-v1.2.0 (2026-12-22), reasons and rejected alternatives in docs/changes/v1.2.0-pdf-import/CHANGE.md:
+v1.2.0 (2026-12-22), reasons and rejected alternatives in docs/changes/archive/2026-12-26-v1.2.0-pdf-import/CHANGE.md:
 
 - **DEC-012 A PDF is previewed before anything is written**, with its rows added up against the totals it prints.
 - **DEC-013 PDFs are read page by page through OpenAI's Responses API** (`store: false`), because one UrlFetch request ends at about 60 seconds.
@@ -49,7 +49,7 @@ v1.2.0 (2026-12-22), reasons and rejected alternatives in docs/changes/v1.2.0-pd
 - **DEC-015 One recorded row answers at most one document line** (`Dedup.matchLines`), for screenshots too.
 - **DEC-016 Older bank mails are read on request with /email**, not by widening the 15-minute job.
 
-v1.3.0 (2026-12-22), reasons and rejected alternatives in docs/changes/v1.3.0-need-want/CHANGE.md:
+v1.3.0 (2026-12-22), reasons and rejected alternatives in docs/changes/archive/2026-12-26-v1.3.0-need-want/CHANGE.md:
 
 - **DEC-017 Need/want rules approved by Pal**: main meals and groceries need, coffee and snacks want, Barber need, Sport want, Other empty.
 - **DEC-018 Food is split by its words** (`Core/Nature.js`), so it also works for emails, mutasi and the fast path.
@@ -57,3 +57,7 @@ v1.3.0 (2026-12-22), reasons and rejected alternatives in docs/changes/v1.3.0-ne
 - **DEC-020 A label Pal names wins, for that row only.**
 - **DEC-021 A changed category, type or note recomputes an automatic label** and keeps one Pal picked.
 - **DEC-022 A question is checked against Pal's own words** (`Ask.ground`). On the live bot the model kept Food from an earlier question and read "makan" as need, and a prompt rule alone did not stop it. A label or category that is neither in the message nor carried by a real follow-up is dropped.
+
+v1.3.0 release (2026-12-26):
+
+- **DEC-023 The Dev Sheet became the live Sheet** (Pal's choice), renamed to "JejakDuit". Every row of the old Sheet was already in it, the bot needed no reinstall, and the n8n workflow keeps writing only to the old Sheet. Rejected: copying the data into the old Sheet, where n8n could still write the monthly KPR row.

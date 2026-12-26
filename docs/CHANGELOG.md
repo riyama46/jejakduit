@@ -3,7 +3,9 @@
 Versioning: MAJOR = direction, positioning, information architecture or breaking change; MINOR = new feature/section/page; PATCH = fix, copy, small styling.
 
 ## [Unreleased]
-Semua di bawah ini sudah ada di main dan terpasang di Sheet Dev sejak 22 Des 2026 (web app versi 4). Belum dirilis: Sheet produksi menunggu Pal selesai mencoba.
+
+## [1.3.0] - 2026-12-26
+Rilis pertama. Isinya v1.0 sampai v1.3.0.
 ### Added
 - Label need/want (v1.3.0) terisi sendiri untuk catatan baru dan terlihat di kartu. Ubah dengan "yang tadi want aja", tanya dengan "bulan ini want habis berapa?".
 - PDF (v1.2.0): mutasi/e-statement, daftar belanja, invoice, dan bukti transfer. Bot menampilkan ringkasan dan mencocokkan totalnya dulu; baru dicatat setelah [Catat].
@@ -25,7 +27,7 @@ Semua di bawah ini sudah ada di main dan terpasang di Sheet Dev sejak 22 Des 202
 - Router (auth by WEBHOOK_KEY + chat id, Inbox/Cache dedup per update_id), Apps Script infra (Sheets by header, Store, Telegram, OpenAI, ErrorLog, Lock), setup(), devSimulate().
 - Tombol Kategori (CategoryPicker + Rules belajar dari koreksi), Akun (AccountPicker), Undo/Balikin, perintah /undo dan /last.
 - Deploy tanpa clasp: dist/JejakDuit.gs (npm run bundle); setup() membuat WEBHOOK_KEY dan mendeteksi ALLOWED_CHAT_ID otomatis.
-- docs/DEPLOY_DEV.md (5 langkah).
+- docs/DEPLOY.md (5 langkah).
 - EmailIngest: email BCA (QRIS, Virtual Account, transfer) dan BNI wondr masuk otomatis tiap 15 menit (trigger `pollBankEmails`), tanpa AI; biaya admin jadi baris `bank-fee`; Dedup by ref_no; EmailBatchCard senyap dengan tombol [Ubah #n]; format tak dikenal -> label unparsed + ErrorLog.
 - SelfTransfer: transfer ke rekening atas nama Pal (owner_name_patterns) jadi `transfer`; bank tujuan tidak jelas -> QuestionCard.
 - VoiceEntry: voice note -> transkrip OpenAI (stt_model) -> alur teks, transkrip tampil di kartu, maks 2 menit.

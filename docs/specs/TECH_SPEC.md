@@ -2,16 +2,17 @@
 doc: TECH_SPEC
 app: JejakDuit
 tier: standard
-version: 1.0.1
+version: 1.3.0
 status: current
-last_updated: 2026-12-22
+last_updated: 2026-12-26
+last_change: changes/archive/2026-12-26-v1.3.0-need-want
 ---
 
 # Tech Spec — JejakDuit
 
 ## 1. Stack & tools
 
-- **Runtime:** Google Apps Script (V8), **container-bound** ke Sheet "AI Expense Logger - Ledger" (id `14_iY1o9q_2ophKdPAv_sA7x-2WxeXDqitd34ZdCyV3E`). Gratis, jalan 24/7 tanpa laptop, akses Gmail dan Sheet native. Script baru dibuat dari Sheet itu (Extensions → Apps Script); "Untitled project" Nov 13 di root Drive tidak dipakai.
+- **Runtime:** Google Apps Script (V8), **container-bound** ke Sheet "JejakDuit" (id `10AfoYa-Ynb1qNmNTRduuLkB7PwPUXR9I2q7xCYYQIAI`). Gratis, jalan 24/7 tanpa laptop, akses Gmail dan Sheet native. Script baru dibuat dari Sheet itu (Extensions → Apps Script); "Untitled project" Nov 13 di root Drive tidak dipakai.
 - **Bahasa:** JavaScript (Apps Script V8). Tidak pakai TypeScript supaya tidak ada build step.
 - **Bot:** Telegram Bot API, **bot baru** (BotFather), mode **webhook** ke Apps Script Web App.
 - **AI:** OpenAI API (berbayar, pilihan Pal). Model dari `State.llm_model` (saat ini `gpt-4o-mini`; builder cek model "mini" terbaru yang mendukung vision + structured outputs saat build, lalu update State). Transkripsi voice: model transcribe mini OpenAI (nama model di `State.stt_model`, dicek saat build). Data API OpenAI tidak dipakai untuk training secara default.
@@ -48,10 +49,11 @@ flowchart LR
 - **DEC-002 Proses inline di doPost, idempotent per `update_id`.** Apps Script web app membalas Telegram lewat redirect 302; Telegram bisa menganggapnya gagal dan mengirim ulang update. Mitigasi: Inbox + CacheService dedup `update_id` sebelum apa pun; `setWebhook` dengan `max_connections=1`. Ditolak: antrean + trigger per menit (lag ≥1 menit, kembali ke masalah n8n). Builder wajib cek `getWebhookInfo` setelah deploy dan catat perilakunya di DEC ini.
 - **DEC-003 GPT mini berbayar** untuk teks bebas, foto, voice (pilihan Pal; Gemini gratis ditolak karena data bisa dipakai training).
 - **DEC-004 Email bank tanpa AI.** Parser key-value deterministik + fixture test.
-- **DEC-005 Sheet lama dipertahankan dan diperluas**, bukan file baru, supaya saldo dan riwayat T0001… lanjut.
-- **DEC-006 Bot Telegram baru.** Bot lama tetap di n8n (demo Upwork) dan dipindah ke salinan Sheet; satu bot tidak bisa webhook dan polling sekaligus.
+- **DEC-005 Sheet lama dipertahankan dan diperluas**, bukan skema baru, supaya saldo dan riwayat T0001… lanjut. File-nya sendiri: lihat DEC-023.
+- **DEC-006 Bot Telegram baru.** Bot lama tetap di n8n (demo Upwork) dan memakai Sheet lama; satu bot tidak bisa webhook dan polling sekaligus.
 - **DEC-007 Yang ambigu ditahan di Pending, tidak ditulis ke Transactions** (kandidat dobel, struk e-wallet, baris mutasi tak terbaca). Yang cuma ragu klasifikasi (patungan) ditulis dengan default + `flag`.
 - **DEC-008 Fast path tanpa AI** untuk input sederhana dan perintah, hemat token dan lebih cepat.
+- **DEC-009 dan seterusnya:** ringkasannya di `docs/decisions/DECISIONS.md`, alasan lengkapnya di `docs/changes/archive/`.
 
 ## 3. Project structure
 
@@ -65,10 +67,13 @@ jejakduit/
     Flows/               satu file per flow APP_FLOW: TextEntry.js, VoiceEntry.js, PhotoEntry.js,
                          Mutasi.js, EmailIngest.js, SelfTransfer.js, EwalletReceipt.js,
                          CashCheck.js, SplitRefund.js, CategoryLearn.js, Undo.js, Commands.js,
-                         WeeklyRecap.js, HealthCheck.js, NudgeCash.js
+                         WeeklyRecap.js, HealthCheck.js, NudgeCash.js, Assistant.js,
+                         PdfEntry.js, RecurringBills.js, MonthlyReport.js
     Core/                modul MURNI (tanpa API Google), di-test di Node:
                          Amount.js, DateWib.js, FastPath.js, Merchant.js, Categorize.js,
-                         Dedup.js, EmailParse.js, Classify.js
+                         Dedup.js, EmailParse.js, Classify.js, Ask.js, Nature.js,
+                         PdfDoc.js, Recurring.js, Report.js
+    SetupDialog.js       menu JejakDuit di Sheet: Setup bot, Cek koneksi
     Infra/               Sheets.js (repo per tab, akses by header name), Telegram.js,
                          OpenAI.js, Gmail.js, Props.js, Log.js (ErrorLog), Lock.js
     Messages.js          semua string user-facing (DESIGN_SPEC §2.1)
@@ -108,7 +113,7 @@ Spreadsheet existing. **Jangan ubah urutan kolom A–W di Transactions** (formul
 | O | items | int | jumlah item struk |
 | P | receipt_total | int | |
 | Q | irregular | bool | |
-| R | source | enum | `text` \| `voice` \| `photo` \| `statement` \| `email` \| `adjustment` \| `recurring` |
+| R | source | enum | `text` \| `voice` \| `photo` \| `statement` \| `email` \| `adjustment` \| `recurring` \| `pdf` (daftar belanja dan bukti transfer; mutasi PDF tetap `statement`) |
 | S | recurring_id | string | |
 | T | raw_input | string | teks pesan ini saja (maks 500 char), atau `email:<subject>` |
 | U | tg_file_id | string | |
@@ -129,11 +134,14 @@ Tambah baris **Jago**: `opening_balance` dan `opening_date` diisi Pal dari aplik
 - Tambah alias `food`: `coffee, coffe, tomoro, kopi kenangan, bakmi, bakso, steak`. (Builder boleh tambah alias lain dari histori, laporkan ke Pal.)
 - `State.location_words` = `["spbu","pom","mall","plaza","stasiun","rest area"]`: kata lokasi ini kalah dari alias lain saat sama-sama cocok (kasus kopi di SPBU).
 
+### Recurring (existing)
+`id, name, type, amount, account, to_account, category_id, nature, cycle (daily|weekly|monthly|yearly), interval, day, start_date, end_date, mode (auto|ask), last_run, active`. Bot hanya menulis `last_run` dan `amount` (setelah [Ya, sama]). `batch_id` baris transaksi = `<id>-<jatuh tempo>`.
+
 ### Rules (baru)
 `pattern` (merchant ternormalisasi) · `match` (`exact`\|`contains`) · `category_id` · `nature` · `type_override` (opsional, mis. `transfer`) · `source` (`correction`\|`seed`) · `hits` · `created_at` · `updated_at`. Unik per `pattern`.
 
 ### Pending (baru)
-`id` (`P0001`) · `created_at` · `kind` (lihat DESIGN_SPEC §2.1) · `txn_id` (opsional) · `payload_json` (kandidat transaksi, opsi tombol) · `tg_message_id` · `status` (`open`\|`resolved`\|`expired`) · `answer` · `resolved_at`.
+`id` (`P0001`) · `created_at` · `kind` (lihat DESIGN_SPEC §2.1, termasuk `bill_match`, `recurring_due`, `pdf_account`, `pdf_import`) · `txn_id` (opsional) · `payload_json` (kandidat transaksi, opsi tombol) · `tg_message_id` · `status` (`open`\|`resolved`\|`expired`) · `answer` · `resolved_at`.
 
 ### Inbox (existing)
 Kolom tetap. `kind` tambah `voice`, `callback`, `edited`. `status`: `processing` \| `done` \| `error` \| `skipped_ewallet` \| `ignored`.
@@ -142,7 +150,7 @@ Kolom tetap. `kind` tambah `voice`, `callback`, `edited`. `status`: `processing`
 `at` · `where` (flow/fungsi) · `kind` (`openai_429`, `telegram_5xx`, `parse_email`, `unauthorized`, `lock_timeout`, …) · `message` · `update_id` · `context_json` (tanpa token/API key, teks user dipotong 200 char).
 
 ### State (existing key-value)
-Pakai key lama (`timezone`, `llm_provider`, `llm_model`, `last_nudge_date`) + key baru: `stt_model`, `default_account` (BCA), `bot_language` (id), `owner_name_patterns` (JSON array regex nama Pal termasuk versi masking bank, mis. huruf diganti X), `location_words`, `llm_monthly_cap` (default 1500 panggilan), `llm_calls_<YYYY-MM>`, `last_bca_email_at`, `alert_bca_sent_at`, `last_verified_<Akun>`, `last_atm_withdrawal_at`, `recap_pending_id`.
+Pakai key lama (`timezone`, `llm_provider`, `llm_model`, `last_nudge_date`) + key baru: `stt_model`, `default_account` (BCA), `bot_language` (id), `owner_name_patterns` (JSON array regex nama Pal termasuk versi masking bank, mis. huruf diganti X), `location_words`, `llm_monthly_cap` (default 1500 panggilan), `llm_calls_<YYYY-MM>`, `last_bca_email_at`, `alert_bca_sent_at`, `last_verified_<Akun>`, `last_atm_withdrawal_at`, `recap_pending_id`, `alert_bill_<id>`.
 
 ### Validation & normalisasi (Core)
 - **Amount.js:** terima `18rb`, `18k`, `18.000`, `18,5rb`, `1,2jt`, `Rp 18.000,00`, `IDR 32,000.00`. Output integer. Aturan: `rb/k` ×1.000, `jt` ×1.000.000; pemisah ribuan dideteksi dari pola (dua format bank berbeda: BCA koma-ribuan titik-desimal, BNI titik-ribuan). Hasil < 1.000 → `amount_suspicious`.
@@ -150,6 +158,8 @@ Pakai key lama (`timezone`, `llm_provider`, `llm_model`, `last_nudge_date`) + ke
 - **Merchant.js normalize:** uppercase, hapus prefix `QR `, apostrof dan tanda baca, kode angka/terminal di akhir (`DT12345`, ` 49`), spasi ganda. Contoh: `MCDONALD'S DT12345` → `MCDONALDS`.
 - **Categorize.js:** urutan Rules exact → Rules contains (pattern terpanjang) → alias Categories (token match, alias terpanjang, kata di `location_words` kalah) → saran LLM (kalau ada) → `others` + `flag=others_uncat`.
 - **Dedup.js:** fungsi murni `findMatches(candidate, rows)` sesuai APP_FLOW flow Dedup; mengembalikan `{kind: 'new'|'merge'|'ambiguous', matches}`.
+  - `matchLines` memasangkan baris dokumen satu-lawan-satu (DEC-015). Baris `recurring` yang belum verified dicocokkan ±5 hari dan mengikuti tanggal bank saat digabung (DEC-010).
+- **Nature.js:** label need/want. Makan utama dan belanja dapur need, kopi dan jajan want, Barber need, Sport want, Other kosong; kategori lain memakai `default_nature`, dan `default_nature` yang terisi di Sheet menang. Food dibagi dari kata-katanya: kata makan utama/dapur menang atas kopi/jajan; tidak ada kata yang dikenal → tebakan AI kalau pesannya memang dibaca AI → `default_nature` → need. Label yang disebut Pal menang, hanya untuk baris itu.
 
 ## 5. API & integrations
 
@@ -165,9 +175,11 @@ Pakai key lama (`timezone`, `llm_provider`, `llm_model`, `last_nudge_date`) + ke
 - Gambar dikirim sebagai **base64 data URL dari blob yang sudah diunduh**. Jangan pernah kirim URL file Telegram ke OpenAI (URL itu mengandung bot token).
 - Prompt konteks: tanggal hari ini WIB, akun valid, kategori aktif (id + name + alias ringkas), 50 Rules teratas, default account, aturan tahun. Instruksi: jangan menebak tahun kalau tidak terlihat; `amount` integer rupiah.
 - Retry 429/5xx: 2x backoff (1s, 3s), timeout UrlFetch default. Tiap panggilan menaikkan `llm_calls_<YYYY-MM>`; lewat `llm_monthly_cap` → hanya fast path + pesan kuota.
+- Schema teks punya `items`, `edits`, `queries`, dan balasan; `nature` ada di ketiganya. `Ask.ground` mencocokkan pertanyaan dan koreksi dengan kata-kata Pal (DEC-022).
+- PDF: `parsePdfHead` untuk gambaran dokumen, lalu `parsePdfPages` satu panggilan per halaman lewat Responses API, 5 sekaligus, `store: false` (DEC-013).
 
 ### Gmail (EmailIngest, tanpa AI)
-- Query: `from:(bca@bca.co.id OR wondr@bni.co.id) -label:jejakduit/processed newer_than:7d`. Label dibuat di `setup()`: `jejakduit/processed`, `jejakduit/unparsed`.
+- Query: `from:(bca@bca.co.id OR wondr@bni.co.id) newer_than:7d`. Email yang sudah diproses ditandai per message id di Script Property `EMAIL_SEEN_2` (B-004). `/email` memakai `Gmail.fetchSince`. Label (hanya jejak) dibuat di `setup()`: `jejakduit/processed`, `jejakduit/unparsed`.
 - Ambil `getBody()` (HTML) → ubah tabel jadi baris `label | value` → parse key-value case-insensitive, toleran ada/tidaknya kolom `:`.
 - **BCA "Internet Transaction Journal"** (field yang terlihat di email asli, nilai di sini fiktif):
   - Umum: `Status` (`Successful`), `Transaction Date` (`3 Dec 2026 12:15:08`, WIB), `Reference No.`, `Total Payment` (`IDR 32,000.00`).
@@ -187,21 +199,17 @@ Pakai key lama (`timezone`, `llm_provider`, `llm_model`, `last_nudge_date`) + ke
 | `healthCheck` | harian 09:00 |
 | `nudgeCash` | harian 21:00 (juga kirim pengingat rekap Senin 20:00–21:00 kalau cash_check masih open) |
 | `weeklyRecap` | Minggu 20:00 |
+| `recurringBills` | harian 07:00 |
+| `monthlyReport` | tanggal 1, 08:00 |
 
 Semua handler pakai `LockService.getScriptLock().waitLock(20000)` saat menulis Sheet.
 
 ## 6. Environments, deployment & versioning
 
-- **Script Properties (nama saja, nilai diisi manual):** `TELEGRAM_BOT_TOKEN` (secret), `OPENAI_API_KEY` (secret), `WEBHOOK_KEY` (secret, random 32 char), `ALLOWED_CHAT_ID`. Tidak ada secret di kode, State, ErrorLog, atau repo.
-- **Environments:** satu production (Sheet asli). Untuk uji coba awal: salinan Sheet "JejakDuit - Dev" dengan script terpisah dan bot dev opsional; builder boleh pakai Dev dulu lalu pindah.
+- **Script Properties (nama saja, nilai diisi manual):** `TELEGRAM_BOT_TOKEN` (secret), `OPENAI_API_KEY` (secret), `WEBHOOK_KEY` (secret, random 32 char), `ALLOWED_CHAT_ID`, `WEBAPP_URL`. Token, API key dan URL diisi lewat dialog Setup di Sheet, sisanya otomatis (B-015). Tidak ada secret di kode, State, ErrorLog, atau repo.
+- **Environments:** satu production, Sheet "JejakDuit". Perubahan berisiko dicoba dulu di salinan Sheet dengan script dan bot terpisah.
 - **Deploy:** `clasp push` → Deploy → Manage deployments → edit deployment Web App yang sama (URL tetap) → jalankan `setup()` sekali (tab, kolom, label, triggers, setWebhook, setMyCommands).
-- **Migrasi / cutover (urut):**
-  1. Buat salinan Sheet untuk n8n (File → Make a copy), arahkan workflow n8n + Recurring n8n ke salinan itu. Pastikan n8n tidak lagi punya akses tulis ke Sheet asli.
-  2. Tambah baris Accounts **Jago** (saldo awal dari aplikasi Jago, tanggal cutover).
-  3. `setup()`: tambah kolom X–AC, tab Rules/Pending/ErrorLog, key State baru, alias/kategori baru.
-  4. Opsional: seed Rules dari histori Transactions status ok yang kategorinya bukan `others`.
-  5. Buat bot di BotFather, isi Script Properties, deploy, `setup()`.
-  6. Uji 5 transcript di DESIGN_SPEC §4 + satu email BCA nyata.
+- **Migrasi (2026-12-26, DEC-023):** Sheet "JejakDuit - Dev" diresmikan dengan ganti nama jadi "JejakDuit"; script, bot dan trigger tidak berubah. Semua 121 baris Sheet lama sudah ada di sini. Sheet lama "AI Expense Logger - Ledger" tetap milik bot n8n. Belum selesai: baris Accounts **Jago** (saldo awal dari aplikasi Jago).
 - **Versioning:** repo git, spesifikasi di `docs/specs/` jadi sumber kebenaran; rilis di-tag `vX.Y.Z`; PATCH langsung ke builder, MINOR/MAJOR lewat CHANGE.md di `docs/changes/`.
 
 ## 7. Code standards (default, Pal belum menetapkan)

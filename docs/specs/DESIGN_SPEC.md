@@ -2,9 +2,10 @@
 doc: DESIGN_SPEC
 app: JejakDuit
 tier: standard
-version: 1.0.0
+version: 1.3.0
 status: current
-last_updated: 2026-12-11
+last_updated: 2026-12-26
+last_change: changes/archive/2026-12-26-v1.3.0-need-want
 variant: ux-only
 ---
 
@@ -36,7 +37,8 @@ Tidak ada UI visual. Produk ini dirasakan lewat **pesan bot Telegram**, tombol i
 
 **Simbol baris (konsisten, selalu dengan kata, tidak pernah emoji saja):**
 - `−` keluar (expense), `+` masuk (income), `⇄` pindah (transfer).
-- Label sumber kecil di akhir: `· email`, `· foto`, `· suara`, `· mutasi`. Tanda `✓` setelah baris yang sudah verified dari sumber kedua.
+- Label need/want setelah kategori: "− Rp18.000 Kopi · BCA · Food · want". Tanpa label: tidak ada tambahan.
+- Label sumber kecil di akhir: `· email`, `· foto`, `· suara`, `· mutasi`, `· rutin`, `· pdf`. Tanda `✓` setelah baris yang sudah verified dari sumber kedua.
 
 ### 2.1 Pesan templates (message catalog)
 
@@ -106,6 +108,10 @@ Mutasi BCA 4–10 Des: 18 baris.
 | `mutasi_account` | "Ini mutasi rekening mana?" | [BCA] [BNI] [Jago] |
 | `cash_big_diff` | "Selisih cash Rp350.000, lumayan besar. Ada tarik tunai atau belanja besar yang belum dicatat?" | [Catat sebagai selisih] [Aku catat dulu] |
 | `unreadable_row` | "1 baris mutasi nggak kebaca: '…TRSF E-BANK…'. Ketik nominal dan keterangannya, atau lewati." | [Lewati] |
+| `bill_match` | "Rp5.100.000 keluar dari BCA 7 Jan. Ini tagihan KPR Contoh yang biasanya Rp5.000.000?" | [Ya, sama] [Bukan] |
+| `recurring_due` | "KPR Contoh Rp5.000.000 jatuh tempo hari ini. Sudah dibayar?" | [Sudah, catat] [Lewati] |
+| `pdf_account` | "PDF ini dari rekening mana?" / "Belanja di PDF ini dibayar pakai apa?" | akun / cara bayar |
+| `pdf_import` | "Mutasi BCA 1–30 Nov: 84 baris. Keluar Rp…, masuk Rp…. 40 baru, 41 sudah tercatat, 3 perlu kamu cek. Jumlahnya cocok dengan total di PDF ✓" | [Catat] [Batal] |
 
 Setelah dijawab, kartu yang sama di-edit jadi hasilnya (tanpa tombol): "Oke, dicatat sebagai ganti patungan: + Rp50.000 · BCA · Split refund".
 
@@ -124,6 +130,12 @@ BCA sejak 4 Des · BNI sejak 27 Nov · Jago sejak 27 Nov
 Uang di dompet sekarang berapa? Balas angkanya aja, misal 150rb.
 ```
 
+**Kartu tagihan rutin:** heading "Tagihan rutin hari ini", lalu ConfirmCard biasa.
+
+**MonthlyReport:** total, selisih dengan bulan sebelumnya, 5 kategori terbesar, yang paling naik/turun, porsi tagihan rutin, 3 pengeluaran terbesar di luar tagihan rutin, tagihan bulan berjalan.
+
+**Jawaban need/want:** "Pengeluaran want bulan ini (1–11 Des): Rp…" dan "Belum ada label: Rp… dari n transaksi, nggak ikut dihitung."
+
 **AlertMessage:**
 - BCA email: "Sudah 3 hari nggak ada email transaksi BCA. Mungkin forwarding dari Gmail yang terima email BCA putus. Cek Settings → Forwarding di akun itu. Sementara, transaksi BCA bisa lewat screenshot mutasi."
 - Error berulang: "OpenAI gagal 6 kali hari ini (rate limit). Pesan yang gagal ada di /review, bisa kamu kirim ulang."
@@ -134,6 +146,8 @@ Uang di dompet sekarang berapa? Balas angkanya aja, misal 150rb.
 last - 5 transaksi terakhir
 balance - saldo semua akun
 summary - ringkasan bulan ini
+report - laporan bulanan
+bills - tagihan rutin
 review - yang perlu kamu cek
 cash - cek uang di dompet, contoh /cash 150rb
 undo - batalkan transaksi terakhir
@@ -149,6 +163,7 @@ Ketik aja seperti chat:
 Kirim foto struk atau screenshot mutasi, atau voice note.
 Transaksi myBCA masuk sendiri dari email.
 ```
+/help juga menyebut PDF, `/email`, dan label need/want. Teks lengkapnya di `Messages.help`.
 
 **Unknown input / no amount:** "Aku nggak nemu nominal di situ. Contoh: kopi 18rb atau makan 25rb cash."
 

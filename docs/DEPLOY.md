@@ -1,6 +1,6 @@
-# Pasang JejakDuit di Sheet Dev
+# Pasang JejakDuit di Sheet
 
-Sheet Dev: **JejakDuit - Dev** (salinan "AI Expense Logger - Ledger"). Sheet produksi tidak disentuh sampai cutover.
+Sheet resmi: **JejakDuit**. Bot sudah terpasang di sini; langkah di bawah hanya untuk memasang dari nol.
 
 ## Siapkan
 
@@ -9,9 +9,9 @@ Sheet Dev: **JejakDuit - Dev** (salinan "AI Expense Logger - Ledger"). Sheet pro
 
 ## Pasang
 
-1. **Tempel kode.** Buka [Sheet Dev](https://docs.google.com/spreadsheets/d/10AfoYa-Ynb1qNmNTRduuLkB7PwPUXR9I2q7xCYYQIAI/edit) → **Extensions → Apps Script**. Buka [dist/JejakDuit.gs](https://github.com/riyama46/jejakduit/blob/main/dist/JejakDuit.gs) → **Copy raw file** → ganti seluruh isi `Code.gs` → **Save**. Di **Project Settings**, centang *Show "appsscript.json"*, lalu samakan isinya dengan [src/appsscript.json](https://github.com/riyama46/jejakduit/blob/main/src/appsscript.json) (tanpa izin `script.container.ui`, dialog Setup tidak bisa dibuka).
+1. **Tempel kode.** Buka [Sheet JejakDuit](https://docs.google.com/spreadsheets/d/10AfoYa-Ynb1qNmNTRduuLkB7PwPUXR9I2q7xCYYQIAI/edit) → **Extensions → Apps Script**. Buka [dist/JejakDuit.gs](https://github.com/riyama46/jejakduit/blob/main/dist/JejakDuit.gs) → **Copy raw file** → ganti seluruh isi `Code.gs` → **Save**. Di **Project Settings**, centang *Show "appsscript.json"*, lalu samakan isinya dengan [src/appsscript.json](https://github.com/riyama46/jejakduit/blob/main/src/appsscript.json) (tanpa izin `script.container.ui`, dialog Setup tidak bisa dibuka).
 2. **Deploy.** **Deploy → New deployment** → ikon gear → **Web app** → Execute as **Me**, Who has access **Anyone** → **Deploy** → izinkan akses (Advanced → Go to project → Allow). Salin **URL Web app** yang muncul (berakhiran `/exec`).
-3. **Hubungkan.** Muat ulang Sheet Dev → menu **JejakDuit → Setup bot** → isi token, API key, dan URL → **Hubungkan**.
+3. **Hubungkan.** Muat ulang Sheet → menu **JejakDuit → Setup bot** → isi token, API key, dan URL → **Hubungkan**.
 
 Selesai kalau bot mengirim pesan bantuan di Telegram. Kalau ada yang salah, dialognya bilang apa yang perlu diperbaiki, dan isian yang sudah tersimpan tidak perlu diketik lagi.
 
@@ -33,6 +33,6 @@ Coba juga ngobrol biasa: `yang tadi harusnya 25rb` · `hapus yang parkir` · `mi
 
 Tempel ulang `dist/JejakDuit.gs` → **Deploy → Manage deployments** → ✏️ → Version: **New version** → **Deploy** (URL tetap). Kalau catatan rilis menyebut izin atau jadwal baru, buka **JejakDuit → Setup bot** dan klik **Hubungkan** tanpa mengisi apa pun.
 
-Di Dev, label Gmail memakai `jejakduit-dev/*` supaya produksi nanti tetap bisa membaca email yang sama.
+Label Gmail: `jejakduit/*`. Sheet yang namanya memuat "Dev" memakai `jejakduit-dev/*`.
 
 Untuk developer (opsional): `npm install`, `npm test`, `npm run bundle`; atau pakai clasp (`.clasp.json.example`, rootDir `src`).
