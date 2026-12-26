@@ -15,7 +15,7 @@ const tabs = () => ({
 });
 const fx = (f) => fs.readFileSync(path.join(__dirname, 'fixtures/email', f), 'utf8');
 const mail = (id, f, from = 'BCA <bca@bca.co.id>') => ({ id, from, subject: 'Internet Transaction Journal', body: fx(f) });
-const mails = [mail('m1', 'bca_qris.html'), mail('m2', 'bca_ewallet.html'), mail('m3', 'bca_withdraw.html'), mail('m4', 'bca_transfer.html'), mail('m5', 'bni_transfer_fee.html', 'wondr@bni.co.id')];
+const mails = [mail('m1', 'bca_qris.html'), mail('m2', 'bca_ewallet.html'), mail('m3', 'bca_withdraw.html'), mail('m4', 'bca_transfer.html'), mail('m5', 'bni_transfer_fee.html', 'wondr@bni.co.id'), mail('m6', 'jago_card.html', 'Jago <noreply@jago.com>'), mail('m7', 'jago_fee.html', 'Jago <noreply@jago.com>'), mail('m8', 'jago_notice.html', 'Jago <noreply@jago.com>')];
 
 let g;
 beforeEach(() => {
@@ -84,6 +84,7 @@ describe('whole bundle on simulated Google services', () => {
     expect(rows.find((r) => r.note === 'Tarik tunai')).toMatchObject({ type: 'transfer', account: 'BCA', to_account: 'Cash', amount: 300000 });
     expect(rows.find((r) => r.ref_no === 'REFEW0001')).toMatchObject({ category_id: 'e-wallet-top-up', amount: 100000 });
     expect(rows.find((r) => r.ref_no === 'REFQRIS0001')).toMatchObject({ txn_time: '18:40', category_id: 'food' });
+    expect(rows.filter((r) => r.account === 'Jago').map((r) => [r.amount, r.category_id])).toEqual([[150500, 'others'], [5000, 'bank-fee']]);
     const total = g.rows('Transactions').length;
     g.run('pollBankEmails');
     expect(g.rows('Transactions')).toHaveLength(total);

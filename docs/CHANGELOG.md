@@ -3,6 +3,11 @@
 Versioning: MAJOR = direction, positioning, information architecture or breaking change; MINOR = new feature/section/page; PATCH = fix, copy, small styling.
 
 ## [Unreleased]
+### Added
+- Email Jago (v1.4.0): pembayaran kartu debit dan biaya saldo kurang masuk sendiri.
+### Fixed
+- Transfer antar rekening sendiri: email satu bank dan mutasi bank lainnya jadi satu catatan, walau nomor referensinya beda atau tanggalnya selisih sehari.
+- Isi saldo Jago lalu belanja dengan nominal sama tidak lagi dianggap satu transaksi. Transfer yang terlanjur dicatat sebagai pengeluaran ditanya dulu, lalu diubah jadi transfer.
 
 ## [1.3.1] - 2026-12-26
 ### Fixed

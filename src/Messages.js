@@ -347,7 +347,7 @@ const Messages = (() => {
 
   const help = () => ({
     text: 'Ketik aja seperti chat:\n• kopi 18rb\n• parkir 5rb, makan siang 30rb bni\n• kemarin bensin 50rb cash\n' +
-      'Kirim foto struk, screenshot mutasi, PDF mutasi, atau voice note.\nTransaksi myBCA masuk sendiri dari email. Yang lama: /email 30 nov\n' +
+      'Kirim foto struk, screenshot mutasi, PDF mutasi, atau voice note.\nTransaksi BCA, BNI, dan kartu Jago masuk sendiri dari email. Yang lama: /email 30 nov\n' +
       'Salah catat? Bilang aja "yang tadi harusnya 25rb" atau tap tombol di kartunya.\n' +
       'Label need/want terisi sendiri. Kurang pas? Bilang "yang tadi want aja".\n' +
       'Mau tahu sesuatu? Tanya aja: "minggu ini habis berapa buat makan?"',

@@ -57,7 +57,7 @@ const EmailIngest = (() => {
       try {
         const p = EP().parse(m);
         if (!p.ok) {
-          if (p.reason === 'not_successful') { out.skipped++; deps.gmail.mark(m.id, 'processed'); return; }
+          if (p.reason === 'not_successful' || p.reason === 'not_transaction') { out.skipped++; deps.gmail.mark(m.id, 'processed'); return; }
           out.unparsed++;
           deps.store.logError('EmailIngest', 'parse_email', `${p.bank || 'unknown'} ${p.reason}`, '', { subject: String(m.subject || '').slice(0, 100) });
           deps.gmail.mark(m.id, 'unparsed');

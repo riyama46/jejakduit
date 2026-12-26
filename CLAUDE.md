@@ -4,7 +4,7 @@ Bot Telegram pencatat keuangan pribadi Pal. Google Apps Script (V8) bound ke She
 
 ## Specs (source of truth)
 - Current: docs/specs/ (check each file's `version` and `status: current`)
-- Active change: none
+- Active change: docs/changes/2026-12-26-v1.4.0-jago-email/CHANGE.md (built, not merged into the specs yet)
 - docs/changes/archive/ is history only — never use it as requirements.
 - Versions: PATCH = fix/tidy (builder directly) · MINOR = something new · MAJOR = direction/structure change. MINOR/MAJOR are planned as a CHANGE.md first.
 

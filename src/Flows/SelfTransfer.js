@@ -36,6 +36,14 @@ const SelfTransfer = (() => {
     if (picked) {
       const row = Object.assign({}, cand, p.side === 'from' ? { account: picked } : { to_account: picked });
       const s = LG().settle(row, deps);
+      if (s.kind === 'ambiguous') { // the other bank's side may already be there as a plain expense or income
+        const q = LG().question(s, o);
+        const pid = deps.store.addPending({ kind: q.kind, txn_id: q.payload.txn_id || '', payload_json: JSON.stringify(q.payload), created_at: D().iso(deps.now()) });
+        deps.store.setPendingMessage(pid, cb.message_id);
+        deps.tg.edit(cb.chat_id, cb.message_id, q.card(pid));
+        deps.tg.answerCallback(cb.callback_id, '');
+        return true;
+      }
       const card = s.kind === 'merge' ? MSG().mergedCard(s.row, o) : MSG().confirmCard(deps.store.appendTransactions([row]), o);
       deps.tg.edit(cb.chat_id, cb.message_id, card);
       deps.tg.answerCallback(cb.callback_id, '');
