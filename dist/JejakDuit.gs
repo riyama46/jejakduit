@@ -2070,13 +2070,33 @@ const Assistant = (() => {
   const D = () => (typeof DateWib !== 'undefined' ? DateWib : require('../Core/DateWib.js').DateWib);
   const RECENT = 8;
   const MAX_LIST = 8;
+  const MAX_NAMED = 8;
+  const FILLER = new Set(('yang yg itu ini tadi barusan terakhir kemarin dari untuk buat dan sama dengan atau aja saja nya dong deh sih kan udah sudah lagi masih ada aku kamu mau tolong coba bisa '
+    + 'harusnya seharusnya jadi jadiin bukan salah benar ganti gantiin ubah ubahin edit koreksi pindah pindahin masuk masukin catat catatan dicatat pakai pake bayar beli tanggal tgl jam hari minggu bulan tahun '
+    + 'hapus hapusin apus batal batalin batalkan cancel undo delete dobel double semua dua tiga transaksi transfer debit kredit trsf banking switching interchange fast biaya uang duit need want '
+    + 'januari februari maret april mei juni juli agustus september oktober november desember').split(' '));
+  const CANCEL = /\b((di)?(hapus|apus|batal|hilang|buang)(in|kan|lah)?|cancel|undo|delete|remove|void|del|salah|jangan|dobel|double|duplikat|((ng|g|en)?ga?k?|tidak) jadi)\b/i;
+  const JUST_NOW = /\b(tadi|barusan|terakhir)\b/i;
+  const CHANGES = /\b(harusnya|seharusnya|jadi|jadiin|bukan|salah|ganti\w*|ubah\w*|koreksi|cuma|ternyata)\b/i;
+  const words_ = (s) => String(s || '').toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length >= 3 && !/^\d/.test(w));
   const num_ = (r) => Number(String(r.id).slice(1)) || 0;
 
-  /** Rows Pal can mean: those on the card he replied to first, then the newest. */
+  /** Rows Pal can mean: those on the card he replied to first, then the newest, then older ones named in the message. */
   function recent(msg, deps) {
     const ok = deps.store.transactionsSince('0000-00-00').filter((r) => r.status === 'ok').sort((a, b) => num_(b) - num_(a));
     const replied = (msg.reply_ids || []).map((id) => ok.find((r) => r.id === id)).filter(Boolean);
-    return replied.concat(ok.filter((r) => replied.indexOf(r) < 0)).slice(0, Math.max(RECENT, replied.length));
+    const rows = replied.concat(ok.filter((r) => replied.indexOf(r) < 0)).slice(0, Math.max(RECENT, replied.length));
+    return rows.concat(named_(msg.text, ok, []).filter((r) => rows.indexOf(r) < 0).slice(0, MAX_NAMED));
+  }
+
+  /** Rows whose merchant or note holds a word from the message, in the order given. */
+  function named_(text, rows, skip) {
+    const wanted = words_(text).filter((w) => !FILLER.has(w) && skip.indexOf(w) < 0);
+    if (!wanted.length) return [];
+    return rows.filter((r) => {
+      const has = words_(r.merchant + ' ' + r.note);
+      return wanted.some((w) => has.some((h) => h === w || (w.length >= 4 && h.indexOf(w) === 0)));
+    });
   }
 
   /** The same rows as prompt lines, numbered from 1. */
@@ -2099,9 +2119,20 @@ const Assistant = (() => {
   // ---- edits ----
   function edit_(edits, rows, msg, ctx, deps, opts) {
     const voided = [];
-    edits.forEach((e) => {
-      const row = rows[Number(e.row) - 1];
-      if (!row) { askTarget_(e, rows.slice(0, 5), msg, deps, opts); return; }
+    // A category or account name ("masukin ke bensin") says what to change, not which row.
+    const skip = words_(ctx.accounts.concat(ctx.categories.map((c) => `${c.id} ${c.name} ${c.aliases || ''}`)).join(' '));
+    const ok = deps.store.transactionsSince('0000-00-00').filter((r) => r.status === 'ok').sort((a, b) => num_(b) - num_(a));
+    const named = (msg.reply_ids || []).length || JUST_NOW.test(msg.text) ? [] : named_(msg.text, ok, skip);
+    edits.forEach((e0) => {
+      const row = rows[Number(e0.row) - 1];
+      // Only Pal's own words cancel a row; the AI also answers "undo" to a sentence it does not get.
+      if (e0.action === 'undo' && !CANCEL.test(msg.text)) { deps.tg.send(msg.chat_id, MSG().editUnclear()); return; }
+      const target = row || named[0];
+      // "yang 9jt dari Maju Jaya itu gaji": the rounded amount points at the row, it is not a new amount.
+      const pointing = target && e0.amount && !CHANGES.test(msg.text) && Math.abs(e0.amount - Number(target.amount)) <= Number(target.amount) * 0.05;
+      const e = pointing ? Object.assign({}, e0, { amount: null }) : e0;
+      if (!row) { askTarget_(e, (named.length ? named : rows).slice(0, 5), msg, deps, opts); return; }
+      if (named.length && !named.some((n) => n.id === row.id)) { askTarget_(e, named.slice(0, 4).concat(row), msg, deps, opts); return; }
       if (e.action === 'undo') { voided.push(void_(row, deps)); return; }
       deps.tg.send(msg.chat_id, change_(row, e, D().fromUnix(msg.date), ctx, deps, opts));
     });
@@ -4264,8 +4295,8 @@ const OpenAI = (() => {
               required: ['row', 'action', 'amount', 'type', 'account', 'to_account', 'category_id', 'note', 'date_text', 'day', 'month', 'nature'],
               properties: {
                 nature: label_('Label baru, hanya kalau Pal minta labelnya diubah ("want aja", "itu kebutuhan")'),
-                row: { type: 'integer', description: 'Nomor di daftar Transaksi terakhir. 0 kalau tidak jelas yang mana.' },
-                action: { type: 'string', enum: ['update', 'undo'], description: 'undo = hapus/batalkan transaksi itu' },
+                row: { type: 'integer', description: 'Nomor di daftar Transaksi terakhir. 0 kalau tidak jelas yang mana, atau kalau yang disebut Pal tidak ada di daftar.' },
+                action: { type: 'string', enum: ['update', 'undo'], description: 'undo hanya kalau Pal minta hapus/batalkan transaksi itu' },
                 amount: nullable('integer'), type: { type: ['string', 'null'], enum: ['expense', 'income', null] },
                 account: acc, to_account: acc, category_id: nullable('string'), note: nullable('string'),
                 date_text: nullable('string'), day: nullable('integer'), month: nullable('integer'),
@@ -5498,11 +5529,12 @@ const Messages = (() => {
   const editNoLabel = (row, opts) => ({ text: `Label need/want cuma buat pengeluaran, jadi ini nggak aku ubah:\n${line(row, opts)}` });
   const editSmall = (amount) => ({ text: `${fmt_().rupiah(amount)} kecil banget, jadi belum aku ubah. Kalau maksudnya ${fmt_().rupiah(amount * 1000)}, bilang "jadi ${amount}rb".` });
   const editCancelled = () => ({ text: 'Oke, nggak ada yang diubah.' });
+  const editUnclear = () => ({ text: 'Aku belum nangkep catatannya mau diapain, jadi nggak ada yang aku ubah. Contoh: "yang dari Maju Jaya itu gaji" atau "hapus yang parkir".' });
   /** Which row did Pal mean? One row per button. */
   function editTarget(pendingId, rows, opts) {
     const F = fmt_();
     const kb = rows.map((r, i) => [{
-      text: `${F.cap(r.note || r.merchant || (r.type === 'transfer' ? 'Pindah' : ''))} ${F.rupiah(r.amount)}, ${F.dateShort(r.txn_date, opts.today)}`.trim().slice(0, 40),
+      text: `${F.cap((r.source === 'statement' && r.merchant) || r.note || r.merchant || (r.type === 'transfer' ? 'Pindah' : ''))} ${F.rupiah(r.amount)}, ${F.dateShort(r.txn_date, opts.today)}`.trim().slice(0, 40),
       callback_data: `p|${pendingId}|${i}`,
     }]);
     kb.push([{ text: 'Batal', callback_data: `p|${pendingId}|${rows.length}` }]);
@@ -5597,7 +5629,7 @@ const Messages = (() => {
   };
 
   return {
-    editedCard, editNothing, editNoLabel, editSmall, editCancelled, editTarget, askUnclear, chatReply, balanceOne, askAnswer,
+    editedCard, editNothing, editNoLabel, editSmall, editUnclear, editCancelled, editTarget, askUnclear, chatReply, balanceOne, askAnswer,
     DUP_NEW, DUP_CANCEL, mutasiRows, amountOnly, unsupported, failed, tapFailed, cashSmall,
     line, confirmCard, mergedCard, amountSuspicious, possibleDuplicate, help, start, noAmount, llmFailed, quotaReached,
     editIgnored, sheetBusy, tooManyItems, dateUnclear, unknownCommand, buttonExpired, alreadyProcessed, cancelled, setupChecks,

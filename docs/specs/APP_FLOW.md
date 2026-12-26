@@ -2,7 +2,7 @@
 doc: APP_FLOW
 app: JejakDuit
 tier: standard
-version: 1.4.2
+version: 1.4.3
 status: current
 last_updated: 2026-12-26
 last_change: changes/archive/2026-12-26-v1.3.0-need-want
@@ -184,7 +184,7 @@ Dipakai oleh Text/Photo/Email/Mutasi untuk akun bank (BCA, BNI, Jago). Cash tida
 - Perintah tidak dikenal → "Perintah itu nggak ada. Coba /help."
 
 ### Flow: Ngobrol bebas (Assistant)
-1. Pesan yang bukan perintah dan tidak lolos fast path → satu panggilan AI yang mengembalikan item baru, koreksi, pertanyaan, dan balasan. Prompt membawa 8 transaksi terakhir supaya "yang tadi" bisa dikenali; saldo tidak pernah dikirim.
+1. Pesan yang bukan perintah dan tidak lolos fast path → satu panggilan AI yang mengembalikan item baru, koreksi, pertanyaan, dan balasan. Prompt membawa 8 transaksi terakhir supaya "yang tadi" bisa dikenali, ditambah catatan lama yang namanya disebut di pesan. Kalau AI memilih baris lain dari yang disebut, bot bertanya dulu; pembatalan hanya jalan kalau Pal memintanya (DEC-031); saldo tidak pernah dikirim.
 2. **Koreksi dan hapus:** "yang tadi harusnya 25rb", "yang tadi want aja", "hapus yang parkir", atau balas kartu dengan angka → bot menampilkan sebelum/sesudah + [Balikin seperti semula]. Pemasukan dan transfer tidak punya label need/want, bot bilang begitu.
 3. **Tanya:** "minggu ini habis berapa buat makan?", lanjut "kalau bulan lalu?" (konteks 30 menit), "bulan ini want habis berapa?". Semua angka dihitung dari Sheet; balasan AI yang berisi angka dibuang. Pengeluaran tanpa label di periode itu disebut terpisah, tidak ikut dijumlahkan.
 4. Label atau kategori yang tidak disebut Pal dan tidak dibawa oleh pertanyaan lanjutan dibuang. Pertanyaan yang sudah lengkap tidak mewarisi kategori dari pertanyaan sebelumnya.
