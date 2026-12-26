@@ -66,7 +66,7 @@ const Mutasi = (() => {
       const c = CLS().fromMutasiLine(line, cctx);
       const row = Object.assign(c.row, { inbox_update_id: base.inbox_update_id, raw_input: base.raw_input || c.row.raw_input });
       if (mode !== 'mutasi') Object.assign(row, { source: mode === 'photo' ? 'photo' : 'pdf', confidence: 0.85 });
-      items.push({ row, ask: c.ask, probe: { account, type: t.direction === 'in' ? 'income' : 'expense', direction: t.direction, to_account: '' } });
+      items.push({ row, ask: c.ask, probe: { account, type: t.direction === 'in' ? 'income' : 'expense', direction: t.direction, to_account: '', pair: row.type === 'transfer' ? { from: row.account, to: row.to_account } : null } });
     });
 
     // A PDF sent twice must not repeat its rows, also on Cash.

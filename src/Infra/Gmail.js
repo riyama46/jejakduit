@@ -5,8 +5,9 @@
  * Labels are jejakduit/* on production and jejakduit-dev/* when the Sheet name contains "Dev".
  */
 const Gmail = (() => {
-  const QUERY = 'from:(bca@bca.co.id OR wondr@bni.co.id) newer_than:7d';
-  const FROM = /bca@bca\.co\.id|wondr@bni\.co\.id/i;
+  const SENDERS = 'from:(bca@bca.co.id OR wondr@bni.co.id OR noreply@jago.com)';
+  const QUERY = SENDERS + ' newer_than:7d';
+  const FROM = /bca@bca\.co\.id|wondr@bni\.co\.id|noreply@jago\.com/i;
   const SEEN_KEY = 'EMAIL_SEEN_2'; // new name after the parser fix of 2026-12-22: mails it could not read are read again
   const KEEP_DAYS = 10;
   const threads_ = {};
@@ -49,7 +50,7 @@ const Gmail = (() => {
     const seen = seen_();
     const from = Date.parse(since + 'T00:00:00+07:00');
     const to = Date.now() - 7 * 86400000;
-    const q = `from:(bca@bca.co.id OR wondr@bni.co.id) after:${Math.floor(from / 1000)} before:${Math.ceil(to / 1000)}`;
+    const q = `${SENDERS} after:${Math.floor(from / 1000)} before:${Math.ceil(to / 1000)}`;
     const found = [];
     for (let start = 0; start < 500; start += 100) {
       const threads = GmailApp.search(q, start, 100);

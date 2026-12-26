@@ -1,7 +1,7 @@
 /**
  * EmailParse: deterministic parser for bank e-mails (no AI, DEC-004).
  * BCA "Internet Transaction Journal" (QRIS, Virtual Account, transfer) and
- * BNI wondr "Transfer berhasil!". Account/card numbers are never returned. Pure module.
+ * BNI wondr "Transfer berhasil!", Jago debit card and insufficient-funds fee. Account/card numbers are never returned. Pure module.
  */
 const EmailParse = (() => {
   const amount_ = () => (typeof Amount !== 'undefined' ? Amount : require('./Amount.js').Amount);
@@ -111,16 +111,33 @@ const EmailParse = (() => {
     });
   }
 
+  /** Jago writes sentences, not tables, and prints no date or reference: the time the mail arrived is the time of the transaction. */
+  function parseJago_(rows, at) {
+    const text = rows.map((cells) => cells.join(' ')).join(' ');
+    const when = at ? { date: date_().ymd(new Date(at)), time: date_().hm(new Date(at)) } : null;
+    const card = text.match(/made a transaction of\s+(Rp\s?[\d.,]*\d)\s+using your Jago debit card/i);
+    const fee = text.match(/charged a fee of\s+(?:Rp\s+)?(Rp\s?[\d.,]*\d)\s+because the balance[\s\S]*?insufficient(?: for (?:Visa )?transactions at (.+?)\.(?:\s|$))?/i);
+    const amount = money_((card || fee || [])[1]);
+    if (amount && when) {
+      if (card) return base_('Jago', 'card', when, { amount });
+      const where = String(fee[2] || '').replace(/\s*-?\d{6,}/g, ' ').replace(/\s+/g, ' ').trim();
+      return base_('Jago', 'fee', when, { amount, remarks: where });
+    }
+    // The same address also sends notices (report ready, data changed): no amount, nothing to record.
+    return fail_('Jago', /\bRp\s?\d/i.test(text) ? 'unknown_format' : 'not_transaction');
+  }
+
   /**
-   * @param {{from:string, subject?:string, body:string}} msg body = HTML or plain text
+   * @param {{from:string, subject?:string, body:string, at?:number}} msg body = HTML or plain text, at = received (ms)
    * @return {Object} {ok:true, bank, kind, txn_date, txn_time, amount, fee, ref_no, merchant, counterparty, counterparty_bank, company, remarks, ewallet}
-   *                  or {ok:false, bank, reason:'not_successful'|'unknown_format'|'unknown_sender'}
+   *                  or {ok:false, bank, reason:'not_successful'|'not_transaction'|'unknown_format'|'unknown_sender'}
    */
   function parse(msg) {
     const from = String(msg.from || '').toLowerCase();
     const rows = htmlToLines(msg.body);
     if (from.indexOf('bca@bca.co.id') >= 0) return parseBca_(rows);
     if (from.indexOf('wondr@bni.co.id') >= 0) return parseBni_(rows);
+    if (from.indexOf('noreply@jago.com') >= 0) return parseJago_(rows, msg.at);
     return fail_('', 'unknown_sender');
   }
 

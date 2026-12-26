@@ -65,3 +65,9 @@ v1.3.0 release (2026-12-26):
 v1.3.1 (2026-12-26):
 
 - **DEC-024 A leftover screenshot row inside a statement's period is probably misdated.** Screenshots without a visible date were saved with the day they were read. A statement lists every line of its days, so an unconfirmed row that no line claims is paired with an unmatched line of the same amount up to 7 days away: same name and one way to pair merges and takes the bank's date, anything else is asked. Rows at the first and last day are left out, because a statement or screenshot can start mid-day. Rejected: a wider date tolerance for every line (two real purchases would merge).
+
+v1.4.0 (2026-12-26), reasons and rejected alternatives in docs/changes/2026-12-26-v1.4.0-jago-email/CHANGE.md:
+
+- **DEC-025 A Jago mail is dated by when it arrived and identified by its message id**, because it prints no date, reference or shop.
+- **DEC-026 Reference numbers are only compared within one bank.** Both banks report a transfer between Pal's accounts, each with its own number.
+- **DEC-027 A move between own accounts is never silently merged with an expense or income of the same amount**; the bot asks, and "same" turns that row into the transfer.

@@ -350,6 +350,10 @@ const Classify = (() => {
       main = Object.assign(base, { note: 'Top up ' + name, category_id: 'e-wallet-top-up', nature: natureOf_('e-wallet-top-up', ctx) });
     } else if (p.kind === 'atm') {
       main = Object.assign(base, { type: 'transfer', to_account: 'Cash', merchant: '', note: 'Tarik tunai' });
+    } else if (p.kind === 'fee') {
+      main = Object.assign(base, { note: ['Biaya saldo kurang', p.remarks].filter(Boolean).join(' · '), category_id: 'bank-fee', nature: natureOf_('bank-fee', ctx) });
+    } else if (p.kind === 'card') {
+      withCategory_(Object.assign(base, { note: 'Kartu debit ' + p.bank }), categorize_('', '', 'expense', ctx)); // the mail does not name the shop
     } else if (p.kind === 'transfer' && isOwner(p.counterparty, ctx.ownerPatterns)) {
       const to = selfTarget(p.counterparty_bank, p.bank);
       main = Object.assign(base, { type: 'transfer', to_account: to, merchant: '', note: 'Transfer ke rekening sendiri' });
@@ -572,8 +576,40 @@ const Dedup = (() => {
     return r.type === 'income' ? 'in' : 'out';
   }
 
+  /** Both sides of a move between Pal's own accounts, when the candidate is one. pair = set by Mutasi, whose line is seen from one side. */
+  function pairOf_(c) { return c.pair || (c.type === 'transfer' ? { from: c.account || '', to: c.to_account || '' } : null); }
+
+  /** Which bank issued the row's ref_no: a transfer is reported by both banks, each with its own number (DEC-026). */
+  function refBank_(r) {
+    if (r.type !== 'transfer' || r.email_msg_id) return r.account; // bank mails only report money going out
+    return /^transfer dari /i.test(String(r.note || '')) ? r.to_account : r.account;
+  }
+  const otherSide_ = (c, r) => r.type === 'transfer' && refBank_(r) !== refBank_(c);
+
   /**
-   * @param {Object} c candidate {account, to_account?, type, amount, txn_date, ref_no?, source?, direction?}
+   * Can candidate and row be the same money? 'no' | 'ok' | 'ask'. Amount and date are checked by the caller.
+   * A move between own accounts is not a purchase of the same amount, and two moves need the same two accounts.
+   */
+  function fit_(c, r) {
+    if (c.email_msg_id && r.email_msg_id && c.email_msg_id !== r.email_msg_id) return 'no'; // every bank mail is its own transaction
+    if (c.ref_no && r.ref_no && String(c.ref_no) !== String(r.ref_no) && !otherSide_(c, r)) return 'no';
+    const pair = pairOf_(c);
+    const sure = truthy_(r.verified) || r.source === 'statement';
+    if (r.type === 'transfer') {
+      if (pair) {
+        const differs = (a, b) => a && b && a !== b;
+        if (differs(pair.from, r.account) || differs(pair.to, r.to_account)) return sure ? 'no' : 'ask';
+        return 'ok';
+      }
+      const wrongWay = directionOn_(r, c.account) !== (c.direction || (c.type === 'income' ? 'in' : 'out'));
+      return wrongWay && sure && (c.source === 'email' || c.source === 'statement') ? 'no' : 'ok';
+    }
+    if (!pair || !pair.from || !pair.to) return 'ok';
+    return directionOn_(r, pair.from) === 'out' || directionOn_(r, pair.to) === 'in' ? 'ask' : 'no';
+  }
+
+  /**
+   * @param {Object} c candidate {account, to_account?, type, amount, txn_date, ref_no?, source?, direction?, email_msg_id?, pair?}
    * @param {Object[]} rows Transactions rows (objects by header)
    * @return {{kind:'new'|'merge'|'ambiguous', matches:Object[], bill?:boolean}} bill = "is this that bill?" (Ledger.question)
    */
@@ -583,24 +619,28 @@ const Dedup = (() => {
     if (c.ref_no) {
       const exact = ok.find((r) => r.ref_no && String(r.ref_no) === String(c.ref_no));
       if (exact) return { kind: 'merge', matches: [exact] };
+    } else if (c.email_msg_id) { // Jago mails carry no reference: the mail itself is the reference
+      const again = ok.find((r) => r.email_msg_id === c.email_msg_id && Number(r.amount) === Number(c.amount));
+      if (again) return { kind: 'merge', matches: [again] };
     }
     if (banks.indexOf(c.account) < 0) return { kind: 'new', matches: [] };
 
     const tol = c.source === 'statement' ? 1 : 0;
     const cDate = ymd_(c.txn_date);
     const cDir = c.direction || (c.type === 'income' ? 'in' : 'out');
-    const sides = [c.account].concat(c.type === 'transfer' && c.to_account ? [c.to_account] : []);
+    const pair = pairOf_(c) || {};
+    const sides = [c.account, pair.from, pair.to].filter((a, i, all) => a && all.indexOf(a) === i);
 
     const matches = ok.filter((r) => {
       if (Number(r.amount) !== Number(c.amount)) return false;
       if (dayDiff_(ymd_(r.txn_date), cDate) > tol) return false;
       // Two statement lines on different days are two transactions; ±1 day is for email and typed rows.
-      if (c.source === 'statement' && ymd_(r.txn_date) !== cDate && (r.source === 'statement' || r.verified_by === 'mutasi')) return false;
-      if (c.ref_no && r.ref_no && String(r.ref_no) !== String(c.ref_no)) return false;
-      return sides.some((acc) => directionOn_(r, acc) !== null);
+      if (c.source === 'statement' && ymd_(r.txn_date) !== cDate && !otherSide_(c, r) && (r.source === 'statement' || r.verified_by === 'mutasi')) return false;
+      return sides.some((acc) => directionOn_(r, acc) !== null) && fit_(c, r) !== 'no';
     });
     if (matches.length === 0) return matchBill_(c, ok, cDate, cDir, sides);
     if (matches.length > 1) return { kind: 'ambiguous', matches };
+    if (fit_(c, matches[0]) === 'ask') return { kind: 'ambiguous', matches };
     const dir = directionOn_(matches[0], c.account);
     if (dir && dir !== cDir) return { kind: 'ambiguous', matches };
     return { kind: 'merge', matches };
@@ -629,9 +669,15 @@ const Dedup = (() => {
     });
     Object.keys(groups).forEach((k) => {
       const c = cands[groups[k][0]];
-      if (groups[k].some((i) => cands[i].ref_no)) return;
-      const same = free().filter((r) => r.status === 'ok' && Number(r.amount) === Number(c.amount) && ymd_(r.txn_date) === ymd_(c.txn_date) && directionOn_(r, c.account) === dirOf(c));
-      if (same.length <= groups[k].length) same.forEach((r, n) => take(groups[k][n], { kind: 'merge', matches: [r] }));
+      const same = free().filter((r) => r.status === 'ok' && Number(r.amount) === Number(c.amount) && ymd_(r.txn_date) === ymd_(c.txn_date)
+        && directionOn_(r, c.account) === dirOf(c) && groups[k].some((i) => fit_(cands[i], r) === 'ok'));
+      if (same.length > groups[k].length) return;
+      // A move between own accounts goes to a transfer row first, a purchase to a purchase row.
+      const pick = (r, alike) => groups[k].find((i) => !out[i] && fit_(cands[i], r) === 'ok' && (!alike || !!pairOf_(cands[i]) === (r.type === 'transfer')));
+      [true, false].forEach((alike) => same.filter((r) => !taken[r.id]).forEach((r) => {
+        const i = pick(r, alike);
+        if (i !== undefined) take(i, { kind: 'merge', matches: [r] });
+      }));
     });
     cands.forEach((c, i) => { if (!out[i]) take(i, findMatches(c, free(), opts)); });
     matchStrays_(cands, out, free);
@@ -705,6 +751,12 @@ const Dedup = (() => {
     ['merchant', 'txn_time', 'ref_no', 'email_msg_id'].forEach((k) => {
       if (blank_(existing[k]) && !blank_(cand[k])) patch[k] = cand[k];
     });
+    // Pal said this expense/income is the move between his accounts: it becomes that move (findMatches always asks first).
+    if (cand.type === 'transfer' && cand.account && cand.to_account && existing.type !== 'transfer' && existing.source !== 'recurring') {
+      Object.assign(patch, { type: 'transfer', account: cand.account, to_account: cand.to_account, category_id: '', nature: '', flag: '' });
+    }
+    // The sending bank's mail owns the reference, also when the receiving bank's statement came first.
+    if (cand.email_msg_id && !blank_(cand.ref_no) && !blank_(existing.ref_no) && blank_(existing.email_msg_id) && otherSide_(cand, existing)) patch.ref_no = cand.ref_no;
     const verifiedBy = source === 'statement' ? 'mutasi' : source;
     const alreadyVerified = truthy_(existing.verified);
     // Only a second *bank* source verifies a row (verified_by enum: email | mutasi | manual).
@@ -731,7 +783,7 @@ const Dedup = (() => {
 /**
  * EmailParse: deterministic parser for bank e-mails (no AI, DEC-004).
  * BCA "Internet Transaction Journal" (QRIS, Virtual Account, transfer) and
- * BNI wondr "Transfer berhasil!". Account/card numbers are never returned. Pure module.
+ * BNI wondr "Transfer berhasil!", Jago debit card and insufficient-funds fee. Account/card numbers are never returned. Pure module.
  */
 const EmailParse = (() => {
   const amount_ = () => (typeof Amount !== 'undefined' ? Amount : require('./Amount.js').Amount);
@@ -841,16 +893,33 @@ const EmailParse = (() => {
     });
   }
 
+  /** Jago writes sentences, not tables, and prints no date or reference: the time the mail arrived is the time of the transaction. */
+  function parseJago_(rows, at) {
+    const text = rows.map((cells) => cells.join(' ')).join(' ');
+    const when = at ? { date: date_().ymd(new Date(at)), time: date_().hm(new Date(at)) } : null;
+    const card = text.match(/made a transaction of\s+(Rp\s?[\d.,]*\d)\s+using your Jago debit card/i);
+    const fee = text.match(/charged a fee of\s+(?:Rp\s+)?(Rp\s?[\d.,]*\d)\s+because the balance[\s\S]*?insufficient(?: for (?:Visa )?transactions at (.+?)\.(?:\s|$))?/i);
+    const amount = money_((card || fee || [])[1]);
+    if (amount && when) {
+      if (card) return base_('Jago', 'card', when, { amount });
+      const where = String(fee[2] || '').replace(/\s*-?\d{6,}/g, ' ').replace(/\s+/g, ' ').trim();
+      return base_('Jago', 'fee', when, { amount, remarks: where });
+    }
+    // The same address also sends notices (report ready, data changed): no amount, nothing to record.
+    return fail_('Jago', /\bRp\s?\d/i.test(text) ? 'unknown_format' : 'not_transaction');
+  }
+
   /**
-   * @param {{from:string, subject?:string, body:string}} msg body = HTML or plain text
+   * @param {{from:string, subject?:string, body:string, at?:number}} msg body = HTML or plain text, at = received (ms)
    * @return {Object} {ok:true, bank, kind, txn_date, txn_time, amount, fee, ref_no, merchant, counterparty, counterparty_bank, company, remarks, ewallet}
-   *                  or {ok:false, bank, reason:'not_successful'|'unknown_format'|'unknown_sender'}
+   *                  or {ok:false, bank, reason:'not_successful'|'not_transaction'|'unknown_format'|'unknown_sender'}
    */
   function parse(msg) {
     const from = String(msg.from || '').toLowerCase();
     const rows = htmlToLines(msg.body);
     if (from.indexOf('bca@bca.co.id') >= 0) return parseBca_(rows);
     if (from.indexOf('wondr@bni.co.id') >= 0) return parseBni_(rows);
+    if (from.indexOf('noreply@jago.com') >= 0) return parseJago_(rows, msg.at);
     return fail_('', 'unknown_sender');
   }
 
@@ -2087,7 +2156,7 @@ const EmailIngest = (() => {
       try {
         const p = EP().parse(m);
         if (!p.ok) {
-          if (p.reason === 'not_successful') { out.skipped++; deps.gmail.mark(m.id, 'processed'); return; }
+          if (p.reason === 'not_successful' || p.reason === 'not_transaction') { out.skipped++; deps.gmail.mark(m.id, 'processed'); return; }
           out.unparsed++;
           deps.store.logError('EmailIngest', 'parse_email', `${p.bank || 'unknown'} ${p.reason}`, '', { subject: String(m.subject || '').slice(0, 100) });
           deps.gmail.mark(m.id, 'unparsed');
@@ -2359,7 +2428,7 @@ const Mutasi = (() => {
       const c = CLS().fromMutasiLine(line, cctx);
       const row = Object.assign(c.row, { inbox_update_id: base.inbox_update_id, raw_input: base.raw_input || c.row.raw_input });
       if (mode !== 'mutasi') Object.assign(row, { source: mode === 'photo' ? 'photo' : 'pdf', confidence: 0.85 });
-      items.push({ row, ask: c.ask, probe: { account, type: t.direction === 'in' ? 'income' : 'expense', direction: t.direction, to_account: '' } });
+      items.push({ row, ask: c.ask, probe: { account, type: t.direction === 'in' ? 'income' : 'expense', direction: t.direction, to_account: '', pair: row.type === 'transfer' ? { from: row.account, to: row.to_account } : null } });
     });
 
     // A PDF sent twice must not repeat its rows, also on Cash.
@@ -3093,6 +3162,14 @@ const SelfTransfer = (() => {
     if (picked) {
       const row = Object.assign({}, cand, p.side === 'from' ? { account: picked } : { to_account: picked });
       const s = LG().settle(row, deps);
+      if (s.kind === 'ambiguous') { // the other bank's side may already be there as a plain expense or income
+        const q = LG().question(s, o);
+        const pid = deps.store.addPending({ kind: q.kind, txn_id: q.payload.txn_id || '', payload_json: JSON.stringify(q.payload), created_at: D().iso(deps.now()) });
+        deps.store.setPendingMessage(pid, cb.message_id);
+        deps.tg.edit(cb.chat_id, cb.message_id, q.card(pid));
+        deps.tg.answerCallback(cb.callback_id, '');
+        return true;
+      }
       const card = s.kind === 'merge' ? MSG().mergedCard(s.row, o) : MSG().confirmCard(deps.store.appendTransactions([row]), o);
       deps.tg.edit(cb.chat_id, cb.message_id, card);
       deps.tg.answerCallback(cb.callback_id, '');
@@ -3544,8 +3621,9 @@ const Fmt = (() => {
  * Labels are jejakduit/* on production and jejakduit-dev/* when the Sheet name contains "Dev".
  */
 const Gmail = (() => {
-  const QUERY = 'from:(bca@bca.co.id OR wondr@bni.co.id) newer_than:7d';
-  const FROM = /bca@bca\.co\.id|wondr@bni\.co\.id/i;
+  const SENDERS = 'from:(bca@bca.co.id OR wondr@bni.co.id OR noreply@jago.com)';
+  const QUERY = SENDERS + ' newer_than:7d';
+  const FROM = /bca@bca\.co\.id|wondr@bni\.co\.id|noreply@jago\.com/i;
   const SEEN_KEY = 'EMAIL_SEEN_2'; // new name after the parser fix of 2026-12-22: mails it could not read are read again
   const KEEP_DAYS = 10;
   const threads_ = {};
@@ -3588,7 +3666,7 @@ const Gmail = (() => {
     const seen = seen_();
     const from = Date.parse(since + 'T00:00:00+07:00');
     const to = Date.now() - 7 * 86400000;
-    const q = `from:(bca@bca.co.id OR wondr@bni.co.id) after:${Math.floor(from / 1000)} before:${Math.ceil(to / 1000)}`;
+    const q = `${SENDERS} after:${Math.floor(from / 1000)} before:${Math.ceil(to / 1000)}`;
     const found = [];
     for (let start = 0; start < 500; start += 100) {
       const threads = GmailApp.search(q, start, 100);
@@ -4687,7 +4765,7 @@ const Messages = (() => {
 
   const help = () => ({
     text: 'Ketik aja seperti chat:\n• kopi 18rb\n• parkir 5rb, makan siang 30rb bni\n• kemarin bensin 50rb cash\n' +
-      'Kirim foto struk, screenshot mutasi, PDF mutasi, atau voice note.\nTransaksi myBCA masuk sendiri dari email. Yang lama: /email 30 nov\n' +
+      'Kirim foto struk, screenshot mutasi, PDF mutasi, atau voice note.\nTransaksi BCA, BNI, dan kartu Jago masuk sendiri dari email. Yang lama: /email 30 nov\n' +
       'Salah catat? Bilang aja "yang tadi harusnya 25rb" atau tap tombol di kartunya.\n' +
       'Label need/want terisi sendiri. Kurang pas? Bilang "yang tadi want aja".\n' +
       'Mau tahu sesuatu? Tanya aja: "minggu ini habis berapa buat makan?"',

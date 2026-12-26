@@ -108,6 +108,10 @@ const Classify = (() => {
       main = Object.assign(base, { note: 'Top up ' + name, category_id: 'e-wallet-top-up', nature: natureOf_('e-wallet-top-up', ctx) });
     } else if (p.kind === 'atm') {
       main = Object.assign(base, { type: 'transfer', to_account: 'Cash', merchant: '', note: 'Tarik tunai' });
+    } else if (p.kind === 'fee') {
+      main = Object.assign(base, { note: ['Biaya saldo kurang', p.remarks].filter(Boolean).join(' · '), category_id: 'bank-fee', nature: natureOf_('bank-fee', ctx) });
+    } else if (p.kind === 'card') {
+      withCategory_(Object.assign(base, { note: 'Kartu debit ' + p.bank }), categorize_('', '', 'expense', ctx)); // the mail does not name the shop
     } else if (p.kind === 'transfer' && isOwner(p.counterparty, ctx.ownerPatterns)) {
       const to = selfTarget(p.counterparty_bank, p.bank);
       main = Object.assign(base, { type: 'transfer', to_account: to, merchant: '', note: 'Transfer ke rekening sendiri' });
