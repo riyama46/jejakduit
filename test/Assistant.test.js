@@ -54,6 +54,40 @@ describe('corrections', () => {
     expect(h.tx[0]).toMatchObject({ account: 'Cash', txn_date: '2026-12-10', category_id: 'others' });
     expect(h.rules[0]).toMatchObject({ pattern: 'PARKIR', category_id: 'others' });
   });
+  describe('a row older than the newest ones', () => {
+    const old = () => [row('T0001', { type: 'income', category_id: 'income-others', merchant: 'MAJU JAYA IND', note: 'TRSF E-BANKING CR MAJU JAYA IND', amount: 9120450, source: 'statement' })]
+      .concat(Array.from({ length: 10 }, (_, i) => row('T00' + (10 + i), { note: 'parkir', amount: 5000 })));
+    it('is listed for the AI when named, and a rounded amount only points at it', () => {
+      const h = chat({ edits: [edit({ row: 9, amount: 9000000, type: 'income', category_id: 'income-salary' })] }, { rows: old() });
+      h.say('yang 9jt dari maju jaya itu salary');
+      expect(h.aiCalls[0].ctx.recent).toHaveLength(9);
+      expect(h.aiCalls[0].ctx.recent[8]).toContain('MAJU JAYA');
+      expect(h.tx[0]).toMatchObject({ amount: 9120450, category_id: 'income-salary' });
+    });
+    it.each([[3], [0]])('AI picks row %i instead: asks, offering the named one first', (n) => {
+      const h = chat({ edits: [edit({ row: n, action: 'undo' })] }, { rows: old() });
+      h.say('hapus yang maju jaya');
+      expect(h.tx.every((r) => r.status === 'ok')).toBe(true);
+      expect(h.sent[0].keyboard[0][0].text).toBe('MAJU JAYA IND Rp9.120.450, hari ini');
+      h.tap(h.sent[0], 'MAJU JAYA IND Rp9.120.450, hari ini');
+      expect(h.tx.filter((r) => r.status === 'void').map((r) => r.id)).toEqual(['T0001']);
+    });
+    it('nothing is cancelled unless Pal asks for it', () => {
+      const h = chat({ edits: [edit({ row: 3, action: 'undo' })] }, { rows: old() });
+      h.say('yang dari MAJU JAYA IND.');
+      expect(h.tx.every((r) => r.status === 'ok')).toBe(true);
+      expect(h.sent[0].text).toMatch(/^Aku belum nangkep/);
+    });
+    it('"yang tadi" and a category name do not cause a question', () => {
+      const rows = () => [row('T0001', { note: 'nasi uduk' })].concat(old().slice(1));
+      const a = chat({ edits: [edit({ note: 'nasi goreng' })] }, { rows: rows() });
+      a.say('yang tadi harusnya nasi goreng');
+      expect(a.tx[10].note).toBe('nasi goreng');
+      const b = chat({ edits: [edit({ category_id: 'food' })] }, { rows: [row('T0001', { note: 'food court' })].concat(old().slice(1).map((r) => Object.assign(r, { category_id: 'others' }))) });
+      b.say('masukin ke food');
+      expect(b.tx[10].category_id).toBe('food');
+    });
+  });
   it('undo by asking, with Balikin', () => {
     const h = chat({ edits: [edit({ action: 'undo' }), edit({ row: 2, action: 'undo' })] }, { rows: two() });
     h.say('hapus dua yang terakhir');

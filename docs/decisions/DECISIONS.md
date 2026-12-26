@@ -79,4 +79,8 @@ v1.4.1 (2026-12-26):
 
 v1.4.2 (2026-12-26):
 
-- **DEC-030 A statement whose rows do not match the printed totals or balances is refused**, not shown with a warning. A printed copy of the November statement came back with 61 of 85 rows right (salary Rp15,313,733 read as Rp15,733) and [Catat] was still offered. Changes DEC-012 for statements; documents without totals keep the preview.
+- **DEC-030 A statement whose rows do not match the printed totals or balances is refused**, not shown with a warning. A printed copy of the November statement came back with 61 of 85 rows right and [Catat] was still offered. Changes DEC-012 for statements; documents without totals keep the preview.
+
+v1.4.3 (2026-12-26):
+
+- **DEC-031 Chat corrections check the AI's choice of row against Pal's words.** The AI only saw the 8 newest rows, so naming the sender of an older one made it cancel an unrelated row. Older rows named in the message are now listed too, a row other than the named ones is asked about, and a row is cancelled only when the message asks for that.

@@ -576,11 +576,12 @@ const Messages = (() => {
   const editNoLabel = (row, opts) => ({ text: `Label need/want cuma buat pengeluaran, jadi ini nggak aku ubah:\n${line(row, opts)}` });
   const editSmall = (amount) => ({ text: `${fmt_().rupiah(amount)} kecil banget, jadi belum aku ubah. Kalau maksudnya ${fmt_().rupiah(amount * 1000)}, bilang "jadi ${amount}rb".` });
   const editCancelled = () => ({ text: 'Oke, nggak ada yang diubah.' });
+  const editUnclear = () => ({ text: 'Aku belum nangkep catatannya mau diapain, jadi nggak ada yang aku ubah. Contoh: "yang dari Maju Jaya itu gaji" atau "hapus yang parkir".' });
   /** Which row did Pal mean? One row per button. */
   function editTarget(pendingId, rows, opts) {
     const F = fmt_();
     const kb = rows.map((r, i) => [{
-      text: `${F.cap(r.note || r.merchant || (r.type === 'transfer' ? 'Pindah' : ''))} ${F.rupiah(r.amount)}, ${F.dateShort(r.txn_date, opts.today)}`.trim().slice(0, 40),
+      text: `${F.cap((r.source === 'statement' && r.merchant) || r.note || r.merchant || (r.type === 'transfer' ? 'Pindah' : ''))} ${F.rupiah(r.amount)}, ${F.dateShort(r.txn_date, opts.today)}`.trim().slice(0, 40),
       callback_data: `p|${pendingId}|${i}`,
     }]);
     kb.push([{ text: 'Batal', callback_data: `p|${pendingId}|${rows.length}` }]);
@@ -675,7 +676,7 @@ const Messages = (() => {
   };
 
   return {
-    editedCard, editNothing, editNoLabel, editSmall, editCancelled, editTarget, askUnclear, chatReply, balanceOne, askAnswer,
+    editedCard, editNothing, editNoLabel, editSmall, editUnclear, editCancelled, editTarget, askUnclear, chatReply, balanceOne, askAnswer,
     DUP_NEW, DUP_CANCEL, mutasiRows, amountOnly, unsupported, failed, tapFailed, cashSmall,
     line, confirmCard, mergedCard, amountSuspicious, possibleDuplicate, help, start, noAmount, llmFailed, quotaReached,
     editIgnored, sheetBusy, tooManyItems, dateUnclear, unknownCommand, buttonExpired, alreadyProcessed, cancelled, setupChecks,

@@ -25,8 +25,8 @@ const OpenAI = (() => {
               required: ['row', 'action', 'amount', 'type', 'account', 'to_account', 'category_id', 'note', 'date_text', 'day', 'month', 'nature'],
               properties: {
                 nature: label_('Label baru, hanya kalau Pal minta labelnya diubah ("want aja", "itu kebutuhan")'),
-                row: { type: 'integer', description: 'Nomor di daftar Transaksi terakhir. 0 kalau tidak jelas yang mana.' },
-                action: { type: 'string', enum: ['update', 'undo'], description: 'undo = hapus/batalkan transaksi itu' },
+                row: { type: 'integer', description: 'Nomor di daftar Transaksi terakhir. 0 kalau tidak jelas yang mana, atau kalau yang disebut Pal tidak ada di daftar.' },
+                action: { type: 'string', enum: ['update', 'undo'], description: 'undo hanya kalau Pal minta hapus/batalkan transaksi itu' },
                 amount: nullable('integer'), type: { type: ['string', 'null'], enum: ['expense', 'income', null] },
                 account: acc, to_account: acc, category_id: nullable('string'), note: nullable('string'),
                 date_text: nullable('string'), day: nullable('integer'), month: nullable('integer'),
