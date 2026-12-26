@@ -27,7 +27,7 @@ Rilis pertama. Isinya v1.0 sampai v1.3.0.
 - Router (auth by WEBHOOK_KEY + chat id, Inbox/Cache dedup per update_id), Apps Script infra (Sheets by header, Store, Telegram, OpenAI, ErrorLog, Lock), setup(), devSimulate().
 - Tombol Kategori (CategoryPicker + Rules belajar dari koreksi), Akun (AccountPicker), Undo/Balikin, perintah /undo dan /last.
 - Deploy tanpa clasp: dist/JejakDuit.gs (npm run bundle); setup() membuat WEBHOOK_KEY dan mendeteksi ALLOWED_CHAT_ID otomatis.
-- docs/DEPLOY_DEV.md (5 langkah).
+- docs/DEPLOY.md (5 langkah).
 - EmailIngest: email BCA (QRIS, Virtual Account, transfer) dan BNI wondr masuk otomatis tiap 15 menit (trigger `pollBankEmails`), tanpa AI; biaya admin jadi baris `bank-fee`; Dedup by ref_no; EmailBatchCard senyap dengan tombol [Ubah #n]; format tak dikenal -> label unparsed + ErrorLog.
 - SelfTransfer: transfer ke rekening atas nama Pal (owner_name_patterns) jadi `transfer`; bank tujuan tidak jelas -> QuestionCard.
 - VoiceEntry: voice note -> transkrip OpenAI (stt_model) -> alur teks, transkrip tampil di kartu, maks 2 menit.

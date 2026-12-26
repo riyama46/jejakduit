@@ -57,3 +57,7 @@ v1.3.0 (2026-12-22), reasons and rejected alternatives in docs/changes/archive/2
 - **DEC-020 A label Pal names wins, for that row only.**
 - **DEC-021 A changed category, type or note recomputes an automatic label** and keeps one Pal picked.
 - **DEC-022 A question is checked against Pal's own words** (`Ask.ground`). On the live bot the model kept Food from an earlier question and read "makan" as need, and a prompt rule alone did not stop it. A label or category that is neither in the message nor carried by a real follow-up is dropped.
+
+v1.3.0 release (2026-12-26):
+
+- **DEC-023 The Dev Sheet became the live Sheet** (Pal's choice), renamed to "JejakDuit". Every row of the old Sheet was already in it, the bot needed no reinstall, and the n8n workflow keeps writing only to the old Sheet. Rejected: copying the data into the old Sheet, where n8n could still write the monthly KPR row.

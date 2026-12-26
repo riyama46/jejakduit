@@ -12,7 +12,7 @@ last_change: changes/archive/2026-12-26-v1.3.0-need-want
 
 ## 1. Stack & tools
 
-- **Runtime:** Google Apps Script (V8), **container-bound** ke Sheet "AI Expense Logger - Ledger" (id `14_iY1o9q_2ophKdPAv_sA7x-2WxeXDqitd34ZdCyV3E`). Gratis, jalan 24/7 tanpa laptop, akses Gmail dan Sheet native. Script baru dibuat dari Sheet itu (Extensions → Apps Script); "Untitled project" Nov 13 di root Drive tidak dipakai.
+- **Runtime:** Google Apps Script (V8), **container-bound** ke Sheet "JejakDuit" (id `10AfoYa-Ynb1qNmNTRduuLkB7PwPUXR9I2q7xCYYQIAI`). Gratis, jalan 24/7 tanpa laptop, akses Gmail dan Sheet native. Script baru dibuat dari Sheet itu (Extensions → Apps Script); "Untitled project" Nov 13 di root Drive tidak dipakai.
 - **Bahasa:** JavaScript (Apps Script V8). Tidak pakai TypeScript supaya tidak ada build step.
 - **Bot:** Telegram Bot API, **bot baru** (BotFather), mode **webhook** ke Apps Script Web App.
 - **AI:** OpenAI API (berbayar, pilihan Pal). Model dari `State.llm_model` (saat ini `gpt-4o-mini`; builder cek model "mini" terbaru yang mendukung vision + structured outputs saat build, lalu update State). Transkripsi voice: model transcribe mini OpenAI (nama model di `State.stt_model`, dicek saat build). Data API OpenAI tidak dipakai untuk training secara default.
@@ -49,8 +49,8 @@ flowchart LR
 - **DEC-002 Proses inline di doPost, idempotent per `update_id`.** Apps Script web app membalas Telegram lewat redirect 302; Telegram bisa menganggapnya gagal dan mengirim ulang update. Mitigasi: Inbox + CacheService dedup `update_id` sebelum apa pun; `setWebhook` dengan `max_connections=1`. Ditolak: antrean + trigger per menit (lag ≥1 menit, kembali ke masalah n8n). Builder wajib cek `getWebhookInfo` setelah deploy dan catat perilakunya di DEC ini.
 - **DEC-003 GPT mini berbayar** untuk teks bebas, foto, voice (pilihan Pal; Gemini gratis ditolak karena data bisa dipakai training).
 - **DEC-004 Email bank tanpa AI.** Parser key-value deterministik + fixture test.
-- **DEC-005 Sheet lama dipertahankan dan diperluas**, bukan file baru, supaya saldo dan riwayat T0001… lanjut.
-- **DEC-006 Bot Telegram baru.** Bot lama tetap di n8n (demo Upwork) dan dipindah ke salinan Sheet; satu bot tidak bisa webhook dan polling sekaligus.
+- **DEC-005 Sheet lama dipertahankan dan diperluas**, bukan skema baru, supaya saldo dan riwayat T0001… lanjut. File-nya sendiri: lihat DEC-023.
+- **DEC-006 Bot Telegram baru.** Bot lama tetap di n8n (demo Upwork) dan memakai Sheet lama; satu bot tidak bisa webhook dan polling sekaligus.
 - **DEC-007 Yang ambigu ditahan di Pending, tidak ditulis ke Transactions** (kandidat dobel, struk e-wallet, baris mutasi tak terbaca). Yang cuma ragu klasifikasi (patungan) ditulis dengan default + `flag`.
 - **DEC-008 Fast path tanpa AI** untuk input sederhana dan perintah, hemat token dan lebih cepat.
 - **DEC-009 dan seterusnya:** ringkasannya di `docs/decisions/DECISIONS.md`, alasan lengkapnya di `docs/changes/archive/`.
@@ -207,15 +207,9 @@ Semua handler pakai `LockService.getScriptLock().waitLock(20000)` saat menulis S
 ## 6. Environments, deployment & versioning
 
 - **Script Properties (nama saja, nilai diisi manual):** `TELEGRAM_BOT_TOKEN` (secret), `OPENAI_API_KEY` (secret), `WEBHOOK_KEY` (secret, random 32 char), `ALLOWED_CHAT_ID`, `WEBAPP_URL`. Token, API key dan URL diisi lewat dialog Setup di Sheet, sisanya otomatis (B-015). Tidak ada secret di kode, State, ErrorLog, atau repo.
-- **Environments:** satu production (Sheet asli). Untuk uji coba awal: salinan Sheet "JejakDuit - Dev" dengan script terpisah dan bot dev opsional; builder boleh pakai Dev dulu lalu pindah.
+- **Environments:** satu production, Sheet "JejakDuit". Perubahan berisiko dicoba dulu di salinan Sheet dengan script dan bot terpisah.
 - **Deploy:** `clasp push` → Deploy → Manage deployments → edit deployment Web App yang sama (URL tetap) → jalankan `setup()` sekali (tab, kolom, label, triggers, setWebhook, setMyCommands).
-- **Migrasi / cutover (urut):**
-  1. Buat salinan Sheet untuk n8n (File → Make a copy), arahkan workflow n8n + Recurring n8n ke salinan itu. Pastikan n8n tidak lagi punya akses tulis ke Sheet asli.
-  2. Tambah baris Accounts **Jago** (saldo awal dari aplikasi Jago, tanggal cutover).
-  3. `setup()`: tambah kolom X–AC, tab Rules/Pending/ErrorLog, key State baru, alias/kategori baru.
-  4. Opsional: seed Rules dari histori Transactions status ok yang kategorinya bukan `others`.
-  5. Buat bot di BotFather, isi Script Properties, deploy, `setup()`.
-  6. Uji 5 transcript di DESIGN_SPEC §4 + satu email BCA nyata.
+- **Migrasi (2026-12-26, DEC-023):** Sheet "JejakDuit - Dev" diresmikan dengan ganti nama jadi "JejakDuit"; script, bot dan trigger tidak berubah. Semua 121 baris Sheet lama sudah ada di sini. Sheet lama "AI Expense Logger - Ledger" tetap milik bot n8n. Belum selesai: baris Accounts **Jago** (saldo awal dari aplikasi Jago).
 - **Versioning:** repo git, spesifikasi di `docs/specs/` jadi sumber kebenaran; rilis di-tag `vX.Y.Z`; PATCH langsung ke builder, MINOR/MAJOR lewat CHANGE.md di `docs/changes/`.
 
 ## 7. Code standards (default, Pal belum menetapkan)

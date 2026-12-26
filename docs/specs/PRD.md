@@ -43,7 +43,7 @@ last_change: changes/archive/2026-12-26-v1.3.0-need-want
   3. Cek cash mingguan; selisih dompet masuk kategori `unrecorded-cash`. Tarik tunai ATM = transfer ke Cash; kalau setelah tarik tunai nggak ada catatan cash sama sekali, bot nudge.
   4. Kategori belajar dari koreksi: sekali Pal ganti kategori sebuah merchant, aturan `merchant → kategori` disimpan dan dipakai otomatis (termasuk nama QRIS yang aneh).
   5. Alert kalau 3 hari tidak ada email BCA sama sekali (forwarding putus).
-  6. Bot n8n lama dipindah ke salinan Sheet supaya tidak menulis ke Sheet ini lagi.
+  6. Bot n8n lama tetap di Sheet lama, terpisah, supaya tidak menulis ke Sheet ini.
   7. Transfer masuk dari orang lain → tanya "ini ganti patungan?" → `income-split-refund`.
 - **Tombol inline** di setiap konfirmasi: ganti kategori, ganti akun, undo.
 - **Perintah:** /start, /help, /undo, /last, /balance, /summary, /cash, /review.
@@ -75,7 +75,7 @@ last_change: changes/archive/2026-12-26-v1.3.0-need-want
 
 ## Data model (rough)
 
-Pakai Sheet yang sudah ada, "AI Expense Logger - Ledger". Skema lama dipertahankan, cuma diperluas. Detail di TECH_SPEC.md §4.
+Sheet "JejakDuit", salinan dari "AI Expense Logger - Ledger". Skema lama dipertahankan, cuma diperluas. Detail di TECH_SPEC.md §4.
 
 - **Transactions** (existing): id `T0001…`, txn_date, txn_time, type (expense/income/transfer), amount, account, to_account, category_id, nature (need/want), merchant, note, items, source, raw_input, tg_file_id, confidence, status (ok/void). Tambahan kolom di belakang: `ref_no`, `verified`, `verified_at`, `verified_by`, `flag`, `email_msg_id`.
 - **Accounts** (existing): Cash, BCA, BNI, Koperasi SSR, Investment. Tambah **Jago**.
