@@ -9,7 +9,7 @@ module.exports = [
   { id: 'game', group: 'Lifestyle', name: 'Game', type: 'expense', default_nature: 'want', aliases: 'game, steam', active: true },
   { id: 'others', group: 'Other', name: 'Others', type: 'expense', default_nature: '', aliases: 'lain-lain, misc, other', active: true },
   { id: 'e-wallet-top-up', group: 'Other', name: 'E-wallet top-up', type: 'expense', default_nature: '', aliases: 'topup, top up, gopay, ovo, dana, shopeepay, isi saldo', active: true },
-  { id: 'bank-fee', group: 'System', name: 'Bank fee', type: 'expense', default_nature: 'need', aliases: 'biaya admin, admin fee, bank fee', active: true },
+  { id: 'bank-fee', group: 'System', name: 'Bank fee', type: 'expense', default_nature: 'need', aliases: 'biaya admin, admin fee, bank fee, biaya transfer, biaya atm', active: true },
   { id: 'unrecorded-cash', group: 'System', name: 'Unrecorded cash', type: 'both', default_nature: '', aliases: '', active: true },
   { id: 'income-salary', group: 'Income', name: 'Salary', type: 'income', default_nature: '', aliases: 'gaji, salary, payroll', active: true },
   { id: 'income-others', group: 'Income', name: 'Others', type: 'income', default_nature: '', aliases: 'lain-lain, misc, other income', active: true },

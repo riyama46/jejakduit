@@ -71,3 +71,8 @@ v1.4.0 (2026-12-26), reasons and rejected alternatives in docs/changes/2026-12-2
 - **DEC-025 A Jago mail is dated by when it arrived and identified by its message id**, because it prints no date, reference or shop.
 - **DEC-026 Reference numbers are only compared within one bank.** Both banks report a transfer between Pal's accounts, each with its own number.
 - **DEC-027 A move between own accounts is never silently merged with an expense or income of the same amount**; the bot asks, and "same" turns that row into the transfer.
+
+v1.4.1 (2026-12-26):
+
+- **DEC-028 The AI gets a file with one page, not the whole PDF plus a page number.** On the first real statement (8 pages) every request copied nearly the whole month: rows came back up to three times, amounts were misread, and 4-5 pages ran out of time. `PdfFile.onePage` adds an update to the file that leaves one page in its page list. A PDF of several pages that cannot be split is refused instead of read twice. Changes DEC-013.
+- **DEC-029 A BCA e-statement is read from its own text, without AI** (`PdfFile`, `BcaStatement`). It is accepted only when the rows reproduce the printed totals, counts and every balance to the cent; anything else goes to the AI as before. BCA locks these files against editing but they open without a password, so the original is accepted. DEC-014 stands for files that need one. Rejected: a stronger model (still guesses amounts), Drive's PDF-to-Doc conversion (new permission, loses the columns).

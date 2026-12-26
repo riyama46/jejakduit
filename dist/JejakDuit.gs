@@ -163,6 +163,116 @@ const Ask = (() => {
   return { range, ground, normalize, run, PERIODS, METRICS };
 })();
 
+// ===== src/Core/BcaStatement.js =====
+/**
+ * BcaStatement: text of a BCA e-statement PDF ("REKENING TAHAPAN") -> what PdfEntry otherwise gets from
+ * the AI: {head, rows}. Nothing is guessed: the rows must reproduce the printed totals, counts and every
+ * printed balance to the cent, otherwise the answer is null. Pure module.
+ */
+const BcaStatement = (() => {
+  const MONTHS = ['JANUARI', 'FEBRUARI', 'MARET', 'APRIL', 'MEI', 'JUNI', 'JULI', 'AGUSTUS', 'SEPTEMBER', 'OKTOBER', 'NOVEMBER', 'DESEMBER'];
+  /** Where each column starts (points from the left). */
+  const COL = { type: 80, detail: 190, branch: 300, amount: 340, balance: 460 };
+  const MONEY = /^\d{1,3}(,\d{3})*\.\d{2}$/;
+  const BANK_CODE = { '009': 'BNI', 542: 'JAGO' };
+  const SWITCHING_FEE = 650000;
+  /** Lines that say nothing to Pal: codes, account, card and phone numbers, the amount again, the app's name. */
+  const NOISE = [/^-*$/, /^QRC? ?\d+$/i, /^\d{4}\/FT[A-Z]+\/\w+$/, /^[\d.,-]+$/, /^\d{8,}\/\w$/, /^(?=.*\d)[\dA-F]{10,}$/, /^\/?MYBCA\b.*$/i];
+
+  const cents_ = (s) => Number(s.replace(/[,.]/g, ''));
+  const squash_ = (s) => s.toUpperCase().replace(/[^A-Z]/g, '');
+  const rupiah_ = (c) => Math.round(c / 100);
+
+  /** pages = text pieces {x, y, s} per page (PdfFile.text). */
+  function parse(pages) {
+    const top = pages[0] || [];
+    const at = (label) => top.find((t) => t.s === label);
+    const beside = (label) => { const l = at(label); const v = l && top.filter((t) => Math.abs(t.y - l.y) < 2 && t.x > l.x && t.s !== ':').sort((a, b) => a.x - b.x)[0]; return v ? v.s : ''; };
+    const number = at('NO. REKENING');
+    const period = beside('PERIODE').match(/^([A-Z]+) (\d{4})$/);
+    const month = period ? MONTHS.indexOf(period[1]) + 1 : 0;
+    if (!number || !month || beside('MATA UANG') !== 'IDR' || !top.some((t) => /^REKENING /.test(t.s))) return null;
+    const holder = (top.filter((t) => t.x < number.x && t.y <= number.y + 5).sort((a, b) => b.y - a.y)[0] || { s: '' }).s;
+
+    const entries = []; const totals = {};
+    pages.forEach((page) => {
+      const head = page.find((t) => t.s === 'KETERANGAN');
+      if (!head) return;
+      const lines = [];
+      page.filter((t) => t.y < head.y - 2).sort((a, b) => b.y - a.y || a.x - b.x).forEach((t) => {
+        const l = lines[lines.length - 1];
+        if (l && l[0].y - t.y < 2) l.push(t); else lines.push([t]);
+      });
+      lines.forEach((line) => {
+        line.sort((a, b) => a.x - b.x);
+        const total = line[0].s.match(/^(SALDO AWAL|SALDO AKHIR|MUTASI CR|MUTASI DB)$/);
+        if (total) { totals[total[1]] = line.slice(1).map((t) => t.s).filter((s) => s !== ':'); return; }
+        const cell = (from, to) => line.filter((t) => t.x >= from && t.x < to).map((t) => t.s);
+        const date = cell(0, COL.type).join('').match(/^(\d{2})\/(\d{2})$/);
+        if (date) entries.push({ d: Number(date[1]), m: Number(date[2]), type: [], detail: [], money: [], balance: null });
+        const e = entries[entries.length - 1];
+        if (!e) return;
+        e.type.push(...cell(COL.type, COL.detail)); e.detail.push(...cell(COL.detail, COL.branch));
+        if (date) { e.money = cell(COL.amount, COL.balance); e.balance = cell(COL.balance, Infinity)[0] || null; }
+      });
+    });
+
+    const opening = entries.shift();
+    if (!opening || opening.type[0] !== 'SALDO AWAL' || !opening.balance || !adds_(entries, cents_(opening.balance), totals)) return null;
+    const pad = (n) => String(n).padStart(2, '0');
+    const year = Number(period[2]);
+    const money = (k) => cents_(totals[k][0]) / 100;
+    return {
+      head: {
+        doc_kind: 'statement', bank: 'BCA', currency: 'IDR', page_count: pages.length,
+        period_from: `${year}-${pad(month)}-01`, period_to: `${year}-${pad(month)}-${pad(new Date(Date.UTC(year, month, 0)).getUTCDate())}`,
+        opening: money('SALDO AWAL'), closing: money('SALDO AKHIR'), total_in: money('MUTASI CR'), total_out: money('MUTASI DB'),
+      },
+      rows: entries.map((e) => row_(e, holder)),
+    };
+  }
+
+  function adds_(entries, opening, totals) {
+    if (['SALDO AWAL', 'SALDO AKHIR', 'MUTASI CR', 'MUTASI DB'].some((k) => !totals[k] || !MONEY.test(totals[k][0]))) return false;
+    const sum = { CR: 0, DB: 0 }; const count = { CR: 0, DB: 0 };
+    let balance = opening;
+    const ok = entries.every((e) => {
+      if (!MONEY.test(e.money[0] || '') || (e.money[1] && e.money[1] !== 'DB')) return false;
+      e.cents = cents_(e.money[0]); e.out = e.money[1] === 'DB';
+      const k = e.out ? 'DB' : 'CR';
+      sum[k] += e.cents; count[k]++;
+      balance += e.out ? -e.cents : e.cents;
+      return !e.balance || cents_(e.balance.replace('-', '')) === Math.abs(balance);
+    });
+    return ok && opening === cents_(totals['SALDO AWAL'][0]) && balance === cents_(totals['SALDO AKHIR'][0])
+      && ['CR', 'DB'].every((k) => sum[k] === cents_(totals['MUTASI ' + k][0]) && count[k] === Number(totals['MUTASI ' + k][1]));
+  }
+
+  function row_(e, holder) {
+    const all = e.detail.join(' ');
+    // Weekend payments are posted on the next working day; the real day is printed in the text.
+    const real = all.match(/\bTGL: ?(\d{2})\/(\d{2})/) || all.match(/(?:^| )(\d{2})(\d{2})\/FT[A-Z]+\//);
+    const type = e.type.filter((s) => !/^TANGGAL ?:/.test(s)).join(' ').replace(/^BIAYA ADM$/, 'BIAYA ADMIN');
+    const row = { d: real ? Number(real[1]) : e.d, m: real ? Number(real[2]) : e.m, y: null, t: null, a: rupiah_(e.cents), dir: e.out ? 'out' : 'in', desc: type, who: '', ok: true };
+    const to = all.match(/\bKE (\d{3})\b/);
+    const bank = to ? ' KE ' + (BANK_CODE[to[1]] || 'BANK ' + to[1]) : '';
+    if (/BIAYA TXN/.test(all) || (/^SWITCHING/.test(type) && e.cents === SWITCHING_FEE)) return Object.assign(row, { desc: 'BIAYA TRANSFER' + bank });
+
+    const shop = e.detail.map((s) => s.match(/^\d+\.\d{2}(\D.*)$/)).find(Boolean);
+    const words = e.detail.filter((s) => !/^TGL:/.test(s) && !/\bKE( \d{3})?$/.test(s) && !NOISE.some((r) => r.test(s)))
+      .map((s) => s.replace(/^\d+\.\d{2}(?=\D)/, '').replace(/^\d{5}\//, '').replace(/^KPPR$/, 'KPR').trim());
+    if (shop) row.who = shop[1].trim();
+    else if (!/^PEMBAYARAN/.test(type)) row.who = words[words.length - 1] || '';
+    // BCA cuts names at 18 characters; the holder's own name is printed in full at the top.
+    const cut = squash_(row.who);
+    if (cut.length >= 10 && squash_(holder).startsWith(cut)) { words[words.length - 1] = holder; row.who = holder; }
+    row.desc = [type + bank].concat(words).join(' ');
+    return row;
+  }
+
+  return { parse };
+})();
+
 // ===== src/Core/Categorize.js =====
 /**
  * Categorize: Rules exact -> Rules contains (longest) -> Category aliases (token match,
@@ -1262,6 +1372,374 @@ const PdfDoc = (() => {
   const unpack = (packed) => (packed || []).map((x) => ({ d: x[0], m: x[1], y: x[2], t: x[3], a: x[4], dir: x[5] ? 'in' : 'out', desc: x[6], who: x[7], ok: !!x[8] }));
 
   return { isPdf, isLocked, period, lines, balance, pack, unpack, MAX_BYTES, MAX_PAGES };
+})();
+
+// ===== src/Core/PdfFile.js =====
+/**
+ * PdfFile: reads the structure of a PDF without a library: page list, printed text with positions,
+ * and a copy that holds one page. Pure module; bytes may be signed (Apps Script blobs).
+ * Encrypted files open only when they need no password (AES-256 revision 5, what BCA e-statements use).
+ */
+const PdfFile = (() => {
+  const MAX_DEPTH = 40;
+
+  // ---- bytes ----
+  const u8_ = (bytes) => { const out = new Uint8Array(bytes.length); for (let i = 0; i < bytes.length; i++) out[i] = bytes[i] & 255; return out; };
+  function latin_(b) {
+    const parts = [];
+    for (let i = 0; i < b.length; i += 8192) parts.push(String.fromCharCode.apply(null, b.subarray(i, i + 8192)));
+    return parts.join('');
+  }
+  const codes_ = (s) => { const out = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) out[i] = s.charCodeAt(i) & 255; return out; };
+
+  // ---- inflate (RFC 1951, zlib header skipped) ----
+  const LEN = [3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258];
+  const LEN_X = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0];
+  const DIST = [1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577];
+  const DIST_X = [0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13];
+  const ORDER = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15];
+
+  function inflate(b) {
+    let pos = 2; let bit = 0;
+    const out = [];
+    const bits = (n) => {
+      let v = 0;
+      for (let i = 0; i < n; i++) {
+        if (pos >= b.length) throw new Error('inflate: cut off');
+        v |= ((b[pos] >> bit) & 1) << i;
+        if (++bit === 8) { bit = 0; pos++; }
+      }
+      return v;
+    };
+    const table = (lens) => {
+      const count = new Array(16).fill(0); const start = [0, 0]; const syms = [];
+      lens.forEach((l) => { count[l]++; });
+      count[0] = 0;
+      for (let i = 1; i < 15; i++) start[i + 1] = start[i] + count[i];
+      lens.forEach((l, s) => { if (l) syms[start[l]++] = s; });
+      return { count, syms };
+    };
+    const read = (t) => {
+      let code = 0; let first = 0; let index = 0;
+      for (let l = 1; l < 16; l++) {
+        code |= bits(1);
+        const c = t.count[l];
+        if (code - c < first) return t.syms[index + code - first];
+        index += c; first = (first + c) << 1; code <<= 1;
+      }
+      throw new Error('inflate: bad code');
+    };
+    let last = 0;
+    while (!last) {
+      last = bits(1);
+      const type = bits(2);
+      if (type === 3) throw new Error('inflate: bad block');
+      if (type === 0) {
+        if (bit) { bit = 0; pos++; }
+        const n = b[pos] | (b[pos + 1] << 8);
+        pos += 4;
+        for (let i = 0; i < n; i++) out.push(b[pos++]);
+        continue;
+      }
+      let lit; let dist;
+      if (type === 1) {
+        lit = table(Array.from({ length: 288 }, (_, i) => (i < 144 ? 8 : i < 256 ? 9 : i < 280 ? 7 : 8)));
+        dist = table(new Array(30).fill(5));
+      } else {
+        const nl = bits(5) + 257; const nd = bits(5) + 1; const nc = bits(4) + 4;
+        const cl = new Array(19).fill(0);
+        for (let i = 0; i < nc; i++) cl[ORDER[i]] = bits(3);
+        const ct = table(cl); const lens = [];
+        while (lens.length < nl + nd) {
+          const s = read(ct);
+          if (s < 16) { lens.push(s); continue; }
+          const v = s === 16 ? lens[lens.length - 1] : 0;
+          for (let n = s === 16 ? 3 + bits(2) : s === 17 ? 3 + bits(3) : 11 + bits(7); n > 0; n--) lens.push(v);
+        }
+        lit = table(lens.slice(0, nl)); dist = table(lens.slice(nl));
+      }
+      for (;;) {
+        const s = read(lit);
+        if (s === 256) break;
+        if (s < 256) { out.push(s); continue; }
+        const n = LEN[s - 257] + bits(LEN_X[s - 257]);
+        const ds = read(dist);
+        const from = out.length - DIST[ds] - bits(DIST_X[ds]);
+        for (let i = 0; i < n; i++) out.push(out[from + i]);
+      }
+    }
+    return Uint8Array.from(out);
+  }
+
+  // ---- SHA-256 ----
+  const PRIMES = (() => { const p = []; for (let n = 2; p.length < 64; n++) if (p.every((q) => n % q)) p.push(n); return p; })();
+  const frac_ = (x) => ((x - Math.floor(x)) * 4294967296) | 0;
+  const K = PRIMES.map((p) => frac_(Math.cbrt(p)));
+  function sha256(msg) {
+    const h = PRIMES.slice(0, 8).map((p) => frac_(Math.sqrt(p)));
+    const size = ((msg.length + 72) >> 6) << 6;
+    const m = new Uint8Array(size); m.set(msg); m[msg.length] = 128;
+    for (let i = 0; i < 4; i++) m[size - 1 - i] = ((msg.length * 8) >>> (8 * i)) & 255;
+    const r = (x, n) => (x >>> n) | (x << (32 - n));
+    const w = new Int32Array(64);
+    for (let o = 0; o < size; o += 64) {
+      for (let i = 0; i < 16; i++) w[i] = (m[o + i * 4] << 24) | (m[o + i * 4 + 1] << 16) | (m[o + i * 4 + 2] << 8) | m[o + i * 4 + 3];
+      for (let i = 16; i < 64; i++) {
+        const a = w[i - 15]; const b = w[i - 2];
+        w[i] = w[i - 16] + (r(a, 7) ^ r(a, 18) ^ (a >>> 3)) + w[i - 7] + (r(b, 17) ^ r(b, 19) ^ (b >>> 10));
+      }
+      let [a, b, c, d, e, f, g, z] = h;
+      for (let i = 0; i < 64; i++) {
+        const t1 = (z + (r(e, 6) ^ r(e, 11) ^ r(e, 25)) + ((e & f) ^ (~e & g)) + K[i] + w[i]) | 0;
+        const t2 = ((r(a, 2) ^ r(a, 13) ^ r(a, 22)) + ((a & b) ^ (a & c) ^ (b & c))) | 0;
+        z = g; g = f; f = e; e = (d + t1) | 0; d = c; c = b; b = a; a = (t1 + t2) | 0;
+      }
+      [a, b, c, d, e, f, g, z].forEach((v, i) => { h[i] = (h[i] + v) | 0; });
+    }
+    const out = new Uint8Array(32);
+    h.forEach((v, i) => { for (let j = 0; j < 4; j++) out[i * 4 + j] = (v >>> (24 - 8 * j)) & 255; });
+    return out;
+  }
+
+  // ---- AES-CBC decryption ----
+  const xt_ = (x) => ((x << 1) ^ (x & 128 ? 0x11b : 0)) & 255;
+  const mul_ = (a, b) => { let r = 0; for (let x = a, y = b; y; y >>= 1, x = xt_(x)) if (y & 1) r ^= x; return r; };
+  let boxes = null;
+  function boxes_() {
+    if (boxes) return boxes;
+    const s = new Uint8Array(256); const inv = new Uint8Array(256);
+    let p = 1; let q = 1;
+    do { // p runs through the field, q is its inverse
+      p = p ^ xt_(p);
+      q ^= q << 1; q ^= q << 2; q ^= q << 4; q &= 255; if (q & 128) q ^= 9;
+      const x = q ^ (q << 1 | q >> 7) ^ (q << 2 | q >> 6) ^ (q << 3 | q >> 5) ^ (q << 4 | q >> 4);
+      s[p] = (x ^ 99) & 255;
+    } while (p !== 1);
+    s[0] = 99;
+    s.forEach((v, i) => { inv[v] = i; });
+    const m = [14, 11, 13, 9].map((k) => Uint8Array.from({ length: 256 }, (_, i) => mul_(i, k)));
+    return (boxes = { s, inv, m });
+  }
+  function aesCbc(key, iv, data) {
+    const { s, inv, m } = boxes_();
+    const nk = key.length / 4; const rounds = nk + 6;
+    const w = Array.from(key);
+    for (let i = nk, rc = 1; i < 4 * (rounds + 1); i++) {
+      let t = w.slice(4 * i - 4, 4 * i);
+      if (i % nk === 0) { t = [s[t[1]] ^ rc, s[t[2]], s[t[3]], s[t[0]]]; rc = xt_(rc); } else if (nk > 6 && i % nk === 4) t = t.map((x) => s[x]);
+      for (let j = 0; j < 4; j++) w.push(w[4 * (i - nk) + j] ^ t[j]);
+    }
+    const out = new Uint8Array(data.length - (data.length % 16));
+    let prev = iv;
+    for (let o = 0; o < out.length; o += 16) {
+      const block = data.subarray(o, o + 16);
+      let st = Array.from(block, (x, i) => x ^ w[16 * rounds + i]);
+      for (let r = rounds - 1; r >= 0; r--) {
+        const t = new Array(16);
+        for (let c = 0; c < 4; c++) for (let i = 0; i < 4; i++) t[4 * ((c + i) % 4) + i] = inv[st[4 * c + i]];
+        for (let i = 0; i < 16; i++) t[i] ^= w[16 * r + i];
+        if (r) {
+          for (let c = 0; c < 16; c += 4) {
+            const a = t.slice(c, c + 4);
+            for (let i = 0; i < 4; i++) t[c + i] = m[0][a[i]] ^ m[1][a[(i + 1) % 4]] ^ m[2][a[(i + 2) % 4]] ^ m[3][a[(i + 3) % 4]];
+          }
+        }
+        st = t;
+      }
+      for (let i = 0; i < 16; i++) out[o + i] = st[i] ^ prev[i];
+      prev = block;
+    }
+    return out;
+  }
+
+  // ---- objects: name = {name}, reference = {ref}, string = {str}, dictionary = {dict}, operator = {op} ----
+  const ESC = { n: '\n', r: '\r', t: '\t', b: '\b', f: '\f' };
+  function reader_(s, at) {
+    let i = at || 0;
+    const space = () => { for (;;) { while (i < s.length && /[\s\0]/.test(s[i])) i++; if (s[i] !== '%') return; while (i < s.length && s[i] !== '\n' && s[i] !== '\r') i++; } };
+    function string() {
+      let out = ''; let depth = 1; i++;
+      while (i < s.length) {
+        const c = s[i++];
+        if (c === '\\') {
+          const e = s[i++];
+          if (/[0-7]/.test(e)) { let o = e; while (o.length < 3 && /[0-7]/.test(s[i])) o += s[i++]; out += String.fromCharCode(parseInt(o, 8) & 255); } else if (e === '\r') { if (s[i] === '\n') i++; } else if (e !== '\n') out += ESC[e] || e;
+          continue;
+        }
+        if (c === '(') depth++;
+        if (c === ')' && --depth === 0) break;
+        out += c;
+      }
+      return { str: out };
+    }
+    /** Next value; undefined at the end or at a closing bracket. */
+    function value(depth) {
+      if (depth > MAX_DEPTH) throw new Error('pdf: too deep');
+      space();
+      const c = s[i];
+      if (c === undefined) return undefined;
+      if (c === '(') return string();
+      if (s.startsWith('<<', i)) {
+        i += 2; const dict = {};
+        for (;;) { const k = value(depth + 1); if (k === undefined) break; const v = value(depth + 1); if (v === undefined) break; dict[k.name] = v; }
+        space(); if (s.startsWith('>>', i)) i += 2;
+        return { dict };
+      }
+      if (c === '<') {
+        const end = s.indexOf('>', i); const hex = s.slice(i + 1, end).replace(/\s/g, ''); i = end + 1;
+        return { str: (hex.match(/..?/g) || []).map((h) => String.fromCharCode(parseInt(h.padEnd(2, '0'), 16))).join('') };
+      }
+      if (c === '[') {
+        i++; const list = [];
+        for (;;) { const v = value(depth + 1); if (v === undefined) break; list.push(v); }
+        space(); if (s[i] === ']') i++;
+        return list;
+      }
+      if (c === ']' || c === '>' || c === ')') return undefined;
+      if (c === '/') { const m = /^[^\s\0()<>[\]{}/%]*/.exec(s.slice(i + 1, i + 200))[0]; i += 1 + m.length; return { name: m }; }
+      const ref = /^(\d+)\s+(\d+)\s+R(?![A-Za-z])/.exec(s.slice(i, i + 24));
+      if (ref) { i += ref[0].length; return { ref: Number(ref[1]) }; }
+      const word = /^[^\s\0()<>[\]{}/%]+/.exec(s.slice(i, i + 200));
+      if (!word) { i++; return { op: c }; }
+      i += word[0].length;
+      return /^[+-]?(\d+\.?\d*|\.\d+)$/.test(word[0]) ? Number(word[0]) : { op: word[0] };
+    }
+    return { value: () => value(0), at: () => i, skip: (n) => { i += n; }, end: () => { space(); return i >= s.length; } };
+  }
+
+  /** Key of a file that opens without a password, else null. */
+  function key_(enc) {
+    const cf = enc.CF && enc.CF.dict.StdCF && enc.CF.dict.StdCF.dict;
+    if (enc.V !== 5 || enc.R !== 5 || !cf || !cf.CFM || cf.CFM.name !== 'AESV3' || !enc.U || !enc.UE) return null;
+    const u = codes_(enc.U.str);
+    if (latin_(sha256(u.subarray(32, 40))) !== latin_(u.subarray(0, 32))) return null;
+    return aesCbc(sha256(u.subarray(40, 48)), new Uint8Array(16), codes_(enc.UE.str));
+  }
+
+  /**
+   * @return {null|{pages:number, encrypted:boolean, text:function(number):{x,y,s}[], onePage:function(number):number[]}}
+   * null = not readable this way (broken, unusual, or it needs a password). Page numbers start at 1.
+   */
+  function open(bytes) {
+    try { return open_(u8_(bytes)); } catch (e) { return null; }
+  }
+
+  function open_(b) {
+    const s = latin_(b);
+    const objects = {}; const streams = []; let trailer = null;
+    const get = (v) => { for (let n = 0; v && v.ref !== undefined && n < 10; n++) v = objects[v.ref] && objects[v.ref].value; return v; };
+    const dict = (v) => { const d = get(v); return (d && d.dict) || {}; };
+    const re = /(\d+)\s+\d+\s+obj\b|\btrailer\b/g;
+    for (let m = re.exec(s); m; m = re.exec(s)) {
+      const r = reader_(s, re.lastIndex);
+      const value = r.value();
+      if (!m[1]) { if (value && value.dict && value.dict.Root) trailer = value.dict; continue; }
+      const o = { value }; const head = value && value.dict && /^\s*stream(\r\n|\n|\r)/.exec(s.slice(r.at(), r.at() + 20));
+      let end = r.at();
+      if (head) {
+        o.from = end + head[0].length;
+        const n = value.dict.Length;
+        end = typeof n === 'number' && /^\s*endstream/.test(s.slice(o.from + n, o.from + n + 14)) ? o.from + n : s.indexOf('endstream', o.from);
+        if (end < 0) throw new Error('pdf: stream without end');
+        o.to = end;
+        const type = value.dict.Type && value.dict.Type.name;
+        if (type === 'ObjStm') streams.push(o);
+        if (type === 'XRef' && value.dict.Root) trailer = value.dict;
+      }
+      objects[Number(m[1])] = o;
+      re.lastIndex = Math.max(end, re.lastIndex);
+    }
+    if (!trailer) return null;
+    const encrypted = !!trailer.Encrypt;
+    const key = encrypted ? key_(dict(trailer.Encrypt)) : null;
+    if (encrypted && !key) return null;
+
+    function data(o) {
+      let d = b.subarray(o.from, o.to);
+      if (key) { d = aesCbc(key, d.subarray(0, 16), d.subarray(16)); d = d.subarray(0, d.length - d[d.length - 1]); }
+      [].concat(get(o.value.dict.Filter) || []).forEach((f) => {
+        if (get(f).name !== 'FlateDecode') throw new Error('pdf: filter ' + get(f).name);
+        d = inflate(d);
+      });
+      return latin_(d);
+    }
+    streams.forEach((o) => {
+      const t = data(o); const first = get(o.value.dict.First);
+      const heads = t.slice(0, first).trim().split(/\s+/).map(Number);
+      for (let i = 0; i + 1 < heads.length; i += 2) objects[heads[i]] = { value: reader_(t, first + heads[i + 1]).value() };
+    });
+
+    const root = dict(trailer.Root).Pages;
+    const pages = [];
+    (function walk(ref, depth) {
+      if (depth > MAX_DEPTH) throw new Error('pdf: too deep');
+      const d = dict(ref);
+      if (d.Kids) get(d.Kids).forEach((k) => walk(k, depth + 1)); else pages.push(ref);
+    })(root, 0);
+    if (!root || root.ref === undefined || !pages.length || pages.some((p) => p.ref === undefined || dict(p).Type === undefined)) return null;
+
+    /** Text pieces of a page with the position where each starts. Simple fonts only; forms are left out. */
+    function text(n) {
+      const c = get(dict(pages[n - 1]).Contents);
+      const r = reader_([].concat(c && c.dict ? pages[n - 1] && dict(pages[n - 1]).Contents : c || []).map((x) => data(objects[x.ref])).join('\n'));
+      const out = []; let args = []; let x = 0; let y = 0; let lead = 0; let line = null;
+      const show = (t) => { if (line) line.s += t; else { line = { x, y, s: t }; out.push(line); } };
+      const move = (dx, dy) => { x += dx; y += dy; line = null; };
+      while (!r.end()) {
+        const v = r.value();
+        if (v === undefined) { r.skip(1); continue; }
+        if (!v || !v.op) { args.push(v); continue; }
+        const a = args; args = [];
+        if (v.op === 'BT') { x = 0; y = 0; line = null; }
+        if (v.op === 'Td') move(a[0], a[1]);
+        if (v.op === 'TD') { lead = -a[1]; move(a[0], a[1]); }
+        if (v.op === 'TL') lead = a[0];
+        if (v.op === 'Tm') { x = a[4]; y = a[5]; line = null; }
+        if (v.op === 'T*' || v.op === "'") move(0, -lead);
+        if ((v.op === 'Tj' || v.op === "'") && a[0]) show(a[0].str);
+        if (v.op === 'TJ' && a[0]) show(a[0].map((t) => (t.str !== undefined ? t.str : '')).join(''));
+      }
+      return out.map((t) => ({ x: t.x, y: t.y, s: t.s.trim() })).filter((t) => t.s);
+    }
+
+    /** The same file with only page n in its page list, added the way PDF editors save (an update at the end). */
+    function onePage(n) {
+      const start = /startxref\s+(\d+)\s+%%EOF\s*$/.exec(s.slice(-200));
+      if (!start) throw new Error('pdf: no startxref');
+      const node = Object.assign({}, dict(root), { Kids: [pages[n - 1]], Count: 1 });
+      const at = b.length + 1;
+      const obj = `${root.ref} 0 obj\n${write_({ dict: node })}\nendobj\n`;
+      const tail = { Root: trailer.Root, Prev: Number(start[1]) };
+      ['Info', 'ID', 'Encrypt'].forEach((k) => { if (trailer[k]) tail[k] = trailer[k]; });
+      const max = Object.keys(objects).reduce((hi, k) => Math.max(hi, Number(k)), 0);
+      let end;
+      if (trailer.Type && trailer.Type.name === 'XRef') { // a file with xref streams gets one too
+        const id = max + 1; const here = at + obj.length;
+        const entry = (off) => String.fromCharCode(1, (off >>> 24) & 255, (off >>> 16) & 255, (off >>> 8) & 255, off & 255, 0);
+        const d = Object.assign(tail, { Type: { name: 'XRef' }, Size: id + 1, W: [1, 4, 1], Index: [root.ref, 1, id, 1], Length: 12 });
+        end = `${id} 0 obj\n${write_({ dict: d })}\nstream\n${entry(at)}${entry(here)}\nendstream\nendobj\nstartxref\n${here}\n%%EOF\n`;
+      } else {
+        end = `xref\n${root.ref} 1\n${String(at).padStart(10, '0')} 00000 n \ntrailer\n${write_({ dict: Object.assign(tail, { Size: Math.max(max + 1, trailer.Size || 0) }) })}\nstartxref\n${at + obj.length}\n%%EOF\n`;
+      }
+      const add = codes_('\n' + obj + end);
+      const out = new Array(b.length + add.length); // signed, as Apps Script wants them
+      for (let i = 0; i < out.length; i++) { const v = i < b.length ? b[i] : add[i - b.length]; out[i] = v > 127 ? v - 256 : v; }
+      return out;
+    }
+    return { pages: pages.length, encrypted, text, onePage };
+  }
+
+  function write_(v) {
+    if (Array.isArray(v)) return '[' + v.map(write_).join(' ') + ']';
+    if (typeof v === 'number') return String(v);
+    if (v.name !== undefined) return '/' + v.name;
+    if (v.ref !== undefined) return v.ref + ' 0 R';
+    if (v.str !== undefined) return '<' + Array.from(codes_(v.str), (c) => c.toString(16).padStart(2, '0')).join('') + '>';
+    if (v.dict) return '<<' + Object.keys(v.dict).map((k) => '/' + k + ' ' + write_(v.dict[k])).join(' ') + '>>';
+    return v.op;
+  }
+
+  return { open, inflate, sha256, aesCbc };
 })();
 
 // ===== src/Core/Recap.js =====
@@ -2577,7 +3055,8 @@ const NudgeCash = (() => {
 // ===== src/Flows/PdfEntry.js =====
 /**
  * Flow PdfEntry (v1.2.0): bank statement, list of purchases, invoice or transfer proof as a PDF.
- * One AI call reads the document as a whole, then one per page reads its rows. Nothing is written
+ * A BCA e-statement is read from its text, without AI (BcaStatement). For anything else one AI call
+ * reads the document as a whole, then one per page reads its rows. Nothing is written
  * until Pal taps [Catat] on the preview; writing goes through Mutasi.processDoc (Classify + Dedup).
  */
 const PdfEntry = (() => {
@@ -2586,6 +3065,8 @@ const PdfEntry = (() => {
   const MUT = () => (typeof Mutasi !== 'undefined' ? Mutasi : require('./Mutasi.js').Mutasi);
   const PE = () => (typeof PhotoEntry !== 'undefined' ? PhotoEntry : require('./PhotoEntry.js').PhotoEntry);
   const PD = () => (typeof PdfDoc !== 'undefined' ? PdfDoc : require('../Core/PdfDoc.js').PdfDoc);
+  const PF = () => (typeof PdfFile !== 'undefined' ? PdfFile : require('../Core/PdfFile.js').PdfFile);
+  const BCA = () => (typeof BcaStatement !== 'undefined' ? BcaStatement : require('../Core/BcaStatement.js').BcaStatement);
   const CLS = () => (typeof Classify !== 'undefined' ? Classify : require('../Core/Classify.js').Classify);
   const DD = () => (typeof Dedup !== 'undefined' ? Dedup : require('../Core/Dedup.js').Dedup);
   const D = () => (typeof DateWib !== 'undefined' ? DateWib : require('../Core/DateWib.js').DateWib);
@@ -2609,14 +3090,21 @@ const PdfEntry = (() => {
       const blob = deps.tg.download(f.file_id);
       const bytes = blob.getBytes();
       if (!PD().isPdf(bytes)) return say(MSG().unsupported());
-      if (PD().isLocked(bytes)) return say(MSG().pdfLocked());
-      deps.tg.send(msg.chat_id, MSG().pdfReading());
-      deps.tg.typing(msg.chat_id);
-      head = deps.ai.parsePdfHead(blob, msg.caption || '', aiCtx);
-      deps.store.bumpCounter(monthKey);
+      const file = PF().open(bytes);
+      const bca = readBca_(file);
+      if (!bca && PD().isLocked(bytes)) return say(MSG().pdfLocked());
+      if (bca) {
+        head = bca.head; pages = [{ page: 1, rows: bca.rows }];
+      } else {
+        deps.tg.send(msg.chat_id, MSG().pdfReading());
+        deps.tg.typing(msg.chat_id);
+        head = deps.ai.parsePdfHead(blob, msg.caption || '', aiCtx);
+        deps.store.bumpCounter(monthKey);
+        if (head && file) head.page_count = file.pages; // counted, not estimated
+      }
       if (!head || head.doc_kind === 'other') return say(MSG().pdfNotTransaction());
       if (head.currency && String(head.currency).toUpperCase() !== 'IDR') return say(MSG().notRupiah());
-      if (head.doc_kind !== 'receipt') {
+      if (!bca && head.doc_kind !== 'receipt') {
         if (head.page_count > PD().MAX_PAGES) return say(MSG().pdfTooLong(PD().MAX_PAGES));
         pages = deps.ai.parsePdfPages(blob, head, aiCtx);
         deps.store.bumpCounter(monthKey, pages.length);
@@ -2651,6 +3139,12 @@ const PdfEntry = (() => {
     }
     LG().ask('pdf_import', pl, msg.chat_id, deps, preview_(pl, msg.chat_id, deps));
     return { status: 'done' };
+  }
+
+  /** Text of an unusual PDF can fail to decode: then the AI reads it. */
+  function readBca_(file) {
+    if (!file) return null;
+    try { return BCA().parse(Array.from({ length: file.pages }, (_, i) => file.text(i + 1))); } catch (e) { return null; }
   }
 
   function accountOf_(head, caption, ctx) {
@@ -3956,12 +4450,12 @@ const OpenAI = (() => {
    * PDFs go through the Responses API: it reads the text layer plus a small image of each page, where
    * Chat Completions cannot choose the image size. store:false, so OpenAI keeps no copy of the response.
    */
-  function pdfBody_(blob, prompt, name, schema, model, maxTokens) {
+  function pdfBody_(bytes, prompt, name, schema, model, maxTokens) {
     return {
       model, temperature: 0, store: false, max_output_tokens: maxTokens,
       input: [
         { role: 'system', content: prompt },
-        { role: 'user', content: [{ type: 'input_file', filename: 'dokumen.pdf', file_data: 'data:application/pdf;base64,' + Utilities.base64Encode(blob.getBytes()) }] },
+        { role: 'user', content: [{ type: 'input_file', filename: 'dokumen.pdf', file_data: 'data:application/pdf;base64,' + Utilities.base64Encode(bytes) }] },
       ],
       text: { format: { type: 'json_schema', name, strict: true, schema } },
     };
@@ -3998,7 +4492,7 @@ const OpenAI = (() => {
       'Periode "NOVEMBER 2026" berarti 2026-11-01 sampai 2026-11-30.',
       caption ? 'Caption dari Pal: ' + JSON.stringify(String(caption).slice(0, 200)) : '', NO_NUMBERS,
     ].filter(Boolean).join('\n');
-    const body = pdfBody_(blob, prompt, 'pdf_head', schema, model_(ctx), 1500);
+    const body = pdfBody_(blob.getBytes(), prompt, 'pdf_head', schema, model_(ctx), 1500);
     return pdfResult_(request_(RESPONSES_URL, { contentType: 'application/json', payload: JSON.stringify(body) }));
   }
 
@@ -4006,10 +4500,16 @@ const OpenAI = (() => {
   const PDF_BUDGET_MS = 200000; // an Apps Script run ends at 6 minutes, one request at about 60 seconds
   /**
    * The rows of every page, one request per page so that each stays under UrlFetch's time limit.
+   * Each request gets a file with only that page: given the whole file, the model copies every page
+   * whatever the prompt says, which doubles rows and runs out of time (DEC-028).
    * @return {{page:number, rows?:Object[], error?:string}[]}
    */
   function parsePdfPages(blob, head, ctx) {
     const started = Date.now();
+    const bytes = blob.getBytes();
+    const file = PdfFile.open(bytes);
+    const total = file ? file.pages : head.page_count;
+    if (!file && total > 1) { const e = new Error('cannot split the pages'); e.kind = 'pdf_split'; throw e; }
     const schema = object_({
       rows: {
         type: 'array',
@@ -4023,17 +4523,16 @@ const OpenAI = (() => {
     });
     const list = head.doc_kind === 'purchase_list';
     const prompt = (page) => [
-      `Salin transaksi dari HALAMAN ${page} saja (dari ${head.page_count}) dokumen ini. Halaman lain diabaikan. Tidak ada transaksi di halaman itu = rows kosong.`,
+      `File ini hanya berisi HALAMAN ${page} dari ${total}. Salin semua transaksi di halaman ini. Tidak ada transaksi = rows kosong.`,
       `Periode dokumen: ${head.period_from || '?'} sampai ${head.period_to || '?'}. Hari ini ${ctx.today}.`,
       list ? 'Satu pesanan/belanja = satu row dengan total yang dibayar, bukan per barang. Lewati yang dibatalkan atau dikembalikan. dir = out. who = nama toko, desc = barangnya.'
         : 'Satu baris mutasi = satu row, urut dari atas, jangan digabung dan jangan ada yang dilewati, termasuk biaya admin, bunga dan pajak. DB/debit/keluar = out, CR/kredit/masuk = in. Saldo awal, saldo akhir dan total bukan transaksi. Yang dipakai kolom mutasi, bukan kolom saldo.',
       'Keterangan yang bersambung ke baris berikutnya digabung. Salin apa adanya, termasuk "TGL: 14/11" kalau ada.',
       'Nominal dibulatkan ke integer rupiah (15,000.00 = 15000; 15.000,00 = 15000).', NO_NUMBERS,
     ].join('\n');
-    const file = pdfBody_(blob, '', 'pdf_rows', schema, model_(ctx), 12000);
     const request = (page) => ({
       url: RESPONSES_URL, method: 'post', muteHttpExceptions: true, contentType: 'application/json', headers: { Authorization: 'Bearer ' + Props.get('OPENAI_API_KEY') },
-      payload: JSON.stringify(Object.assign({}, file, { input: [{ role: 'system', content: prompt(page) }, file.input[1]] })),
+      payload: JSON.stringify(pdfBody_(total > 1 ? file.onePage(page) : bytes, prompt(page), 'pdf_rows', schema, model_(ctx), 12000)),
     });
     const read = (page, res) => {
       try {
@@ -4046,11 +4545,11 @@ const OpenAI = (() => {
       if (Date.now() - started > PDF_BUDGET_MS) return pages.map((page) => ({ page, error: 'out of time' }));
       try { return UrlFetchApp.fetchAll(pages.map(request)).map((res, i) => read(pages[i], res)); } catch (e) { return pages.map((page) => ({ page, error: 'fetch failed' })); }
     };
-    const all = Array.from({ length: Math.max(1, head.page_count) }, (_, i) => i + 1);
+    const all = Array.from({ length: Math.max(1, total) }, (_, i) => i + 1);
     let out = [];
     for (let i = 0; i < all.length; i += PAGES_AT_ONCE) out = out.concat(batch(all.slice(i, i + PAGES_AT_ONCE)));
     return out.map((p) => { // second try, one by one
-      if (!p.error) return p;
+      if (!p.error || Date.now() - started > PDF_BUDGET_MS) return p; // keeps the real error for the log
       Utilities.sleep(1000);
       return batch([p.page])[0];
     });

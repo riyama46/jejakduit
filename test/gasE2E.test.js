@@ -1,6 +1,8 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
+const { makePdf } = require('./helpers/pdf.js');
+const { PdfFile } = require('../src/Core/PdfFile.js');
 const { makeGas } = require('./helpers/gas.js');
 const categories = require('./fixtures/categories.js');
 
@@ -120,10 +122,13 @@ describe('whole bundle on simulated Google services', () => {
     const r = (d, a, desc, extra) => Object.assign({ d, m: 11, y: null, t: null, a, dir: 'out', desc, who: '', ok: true }, extra);
     const head = { doc_kind: 'statement', bank: 'BCA', currency: 'IDR', page_count: 2, period_from: '2026-11-01', period_to: '2026-11-30', opening: 1000000, closing: 953000, total_in: null, total_out: null, merchant: '', date: null, total: null, items_count: 0, items_summary: '', payment_method_hint: 'unknown' };
     const pages = [[r(23, 18000, 'QR KOPI'), r(23, 18000, 'QR KOPI')], [r(24, 11000, 'QR WARUNG')]];
-    g = makeGas({ tabs: tabs(), ai: { pdf: { head, pages } } });
+    const pdf = { head, pages, bytes: makePdf([[{ x: 1, y: 1, s: 'satu' }], [{ x: 1, y: 1, s: 'dua' }]]) };
+    g = makeGas({ tabs: tabs(), ai: { pdf } });
     g.ctx.setupSubmit({ token: '1:t', key: 'k', url: 'https://script.google.com/macros/s/I/exec' });
     const n = g.rows('Transactions').length;
     const card = g.pdf('').last;
+    const texts = pdf.sent.slice(1).map((d) => { const f = PdfFile.open(Array.from(Buffer.from(d.split(',')[1], 'base64'))); return Array.from({ length: f.pages }, (_, i) => f.text(i + 1)[0].s); });
+    expect(texts).toEqual([['satu'], ['dua']]); // one page per request
     expect(card.text).toBe('Mutasi BCA 23–24 Nov: 3 baris.\nKeluar Rp47.000.\n3 baru, 0 sudah tercatat.\nJumlahnya cocok dengan total di PDF ✓');
     expect(g.rows('Transactions')).toHaveLength(n);
     g.tap(card, 'Catat');
