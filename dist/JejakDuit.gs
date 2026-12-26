@@ -1350,20 +1350,19 @@ const PdfDoc = (() => {
   }
 
   /**
-   * Do the rows add up to what the statement prints? Cents are rounded per row, so up to Rp1 per row may differ.
+   * Do the rows add up to what the statement prints? Totals or balances agreeing is enough: the AI sometimes
+   * swaps total in and total out. Cents are rounded per row, so up to Rp1 per row may differ.
    * @return {{state:'ok'|'off'|'unknown', diff:number}}
    */
   function balance(head, rows) {
     const sum = { in: 0, out: 0 };
     (rows || []).forEach((r) => { if (Number.isInteger(r.a)) sum[r.dir === 'in' ? 'in' : 'out'] += r.a; });
     const num = (v) => typeof v === 'number' && isFinite(v);
-    let diff;
-    if (num(head.total_in) && num(head.total_out)) {
-      const a = sum.in - head.total_in; const b = sum.out - head.total_out;
-      diff = Math.max(Math.abs(a), Math.abs(b));
-    } else if (num(head.opening) && num(head.closing)) diff = Math.abs(head.opening + sum.in - sum.out - head.closing);
-    else return { state: 'unknown', diff: 0 };
-    diff = Math.round(diff);
+    const diffs = [];
+    if (num(head.total_in) && num(head.total_out)) diffs.push(Math.max(Math.abs(sum.in - head.total_in), Math.abs(sum.out - head.total_out)));
+    if (num(head.opening) && num(head.closing)) diffs.push(Math.abs(head.opening + sum.in - sum.out - head.closing));
+    if (!diffs.length) return { state: 'unknown', diff: 0 };
+    const diff = Math.round(Math.min(...diffs));
     return { state: diff <= Math.max(1, (rows || []).length) ? 'ok' : 'off', diff };
   }
 
@@ -3130,6 +3129,8 @@ const PdfEntry = (() => {
 
     const pl = { head, rows: PD().pack(rows), failed, base, date: msg.date, account: accountOf_(head, msg.caption, ctx) };
     if (JSON.stringify(pl).length > MAX_PAYLOAD) return say(MSG().pdfTooLong(PD().MAX_PAGES));
+    const check = check_(pl);
+    if (check.state === 'off') return say(MSG().pdfMismatch(check.diff, failed));
     if (pl.account === EWALLET_OPTION) return say(MSG().pdfEwallet());
     if (!pl.account) {
       pl.options = (head.doc_kind === 'statement' ? BANKS : ['Cash'].concat(BANKS)).filter((a) => ctx.accounts.indexOf(a) >= 0)
@@ -3170,12 +3171,14 @@ const PdfEntry = (() => {
   const MODE = { statement: 'mutasi', purchase_list: 'list', transfer_proof: 'list' };
   function docOf_(pl) { return { bank: pl.account, year_visible: true, transactions: PD().lines(pl.head, PD().unpack(pl.rows)) }; }
 
+  /** Only a statement prints totals to check against. */
+  function check_(pl) { return pl.head.doc_kind === 'statement' ? PD().balance(pl.head, PD().unpack(pl.rows)) : { state: 'unknown', diff: 0 }; }
+
   /** Card builder for the preview: counts come from the same plan that [Catat] will carry out. */
   function preview_(pl, chatId, deps) {
     const plan = MUT().plan(docOf_(pl), pl.account, { chat_id: chatId, date: pl.date }, deps, pl.base, MODE[pl.head.doc_kind]);
-    const check = pl.head.doc_kind === 'statement' ? PD().balance(pl.head, PD().unpack(pl.rows)) : { state: 'unknown' };
     const today = D().ymd(deps.now());
-    return (pid) => MSG().pdfPreview(pid, plan.info, { check, failed: pl.failed, today });
+    return (pid) => MSG().pdfPreview(pid, plan.info, { check: check_(pl), failed: pl.failed, today });
   }
 
   /** QuestionCard answers: pdf_account, pdf_import ([Catat] = 0, [Batal] = 1). */
@@ -3198,6 +3201,8 @@ const PdfEntry = (() => {
       return true;
     }
     if (option !== 0) { show(MSG().pdfCancelled()); return true; }
+    const check = check_(pl); // previews from before v1.4.2 can still be open
+    if (check.state === 'off') { show(MSG().pdfMismatch(check.diff, pl.failed)); return true; }
     show(MSG().pdfWriting());
     try {
       MUT().processDoc(docOf_(pl), pl.account, { chat_id: cb.chat_id, date: pl.date }, deps, Object.assign({ many: true }, pl.base), MODE[pl.head.doc_kind]);
@@ -5210,6 +5215,11 @@ const Messages = (() => {
     for (let i = 0; i < btns.length; i += 3) kb.push(btns.slice(i, i + 3));
     return { text: kind === 'purchase_list' ? 'Belanja di PDF ini dibayar pakai apa?' : 'PDF ini dari rekening mana?', keyboard: kb };
   }
+  /** A statement that does not add up is never recorded. */
+  const pdfMismatch = (diff, failed) => ({
+    text: `Hasil bacaku selisih ${fmt_().rupiah(diff)} dari total di PDF, jadi nggak ada yang aku catat.${failed && failed.length ? ` Halaman ${failed.join(', ')} juga gagal dibaca.` : ''}`
+      + '\nKirim file asli dari bank, bukan hasil Print → Save as PDF. Kalau itu sudah file asli, kirim screenshot mutasinya.',
+  });
   /** Before anything is written. info = Mutasi.plan info; x = {check:{state, diff}, failed:number[], today} */
   function pdfPreview(pendingId, info, x) {
     const F = fmt_();
@@ -5220,7 +5230,6 @@ const Messages = (() => {
     const lines = [`${docTitle_(info, x.today)}: ${info.total} baris.`, sums ? F.cap(sums) + '.' : '', counts.join(', ') + '.', info.moved ? moved_(info.moved, 'nanti aku betulkan') : ''];
     if (x.failed && x.failed.length) lines.push(`Halaman ${x.failed.join(', ')} gagal dibaca. Kalau mau lengkap, batalkan lalu kirim ulang.`);
     else if (x.check.state === 'ok') lines.push('Jumlahnya cocok dengan total di PDF ✓');
-    else if (x.check.state === 'off') lines.push(`Jumlahnya selisih ${F.rupiah(x.check.diff)} dari total di PDF, jadi mungkin ada baris yang salah kebaca. Cek dulu sebelum dicatat.`);
     return { text: lines.filter(Boolean).join('\n'), keyboard: [[{ text: 'Catat', callback_data: `p|${pendingId}|0` }, { text: 'Batal', callback_data: `p|${pendingId}|1` }]] };
   }
 
@@ -5600,7 +5609,7 @@ const Messages = (() => {
     monthlyReport, reportBadMonth, billBroken, billHeading, billMatch, billDue, billSkipped, billSame, billList,
     balanceCard, summaryCard, summaryBadMonth, cashUsage, cashMatch, cashNoAccount, cashHeading, cashBigDiff, cashLater,
     cashAdjustmentNote, reviewEmpty, reviewHeader, reviewFlagged, reviewChecked, reviewCashAsk, withHeading,
-    moreInReview, pdfReading, pdfTooBig, pdfTooLong, pdfLocked, pdfSeen, pdfNotTransaction, pdfFailed, pdfEwallet, pdfWriting, pdfStopped, pdfCancelled, pdfAccount, pdfPreview,
+    moreInReview, pdfReading, pdfTooBig, pdfTooLong, pdfLocked, pdfSeen, pdfNotTransaction, pdfFailed, pdfEwallet, pdfWriting, pdfStopped, pdfCancelled, pdfAccount, pdfMismatch, pdfPreview,
     emailHow, emailAuto, emailTooOld, emailFailed, emailDone,
     setupUi,
   };

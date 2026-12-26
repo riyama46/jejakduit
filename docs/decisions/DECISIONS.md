@@ -76,3 +76,7 @@ v1.4.1 (2026-12-26):
 
 - **DEC-028 The AI gets a file with one page, not the whole PDF plus a page number.** On the first real statement (8 pages) every request copied nearly the whole month: rows came back up to three times, amounts were misread, and 4-5 pages ran out of time. `PdfFile.onePage` adds an update to the file that leaves one page in its page list. A PDF of several pages that cannot be split is refused instead of read twice. Changes DEC-013.
 - **DEC-029 A BCA e-statement is read from its own text, without AI** (`PdfFile`, `BcaStatement`). It is accepted only when the rows reproduce the printed totals, counts and every balance to the cent; anything else goes to the AI as before. BCA locks these files against editing but they open without a password, so the original is accepted. DEC-014 stands for files that need one. Rejected: a stronger model (still guesses amounts), Drive's PDF-to-Doc conversion (new permission, loses the columns).
+
+v1.4.2 (2026-12-26):
+
+- **DEC-030 A statement whose rows do not match the printed totals or balances is refused**, not shown with a warning. A printed copy of the November statement came back with 61 of 85 rows right (salary Rp15,313,733 read as Rp15,733) and [Catat] was still offered. Changes DEC-012 for statements; documents without totals keep the preview.

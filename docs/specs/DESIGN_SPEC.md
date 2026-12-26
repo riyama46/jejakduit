@@ -2,7 +2,7 @@
 doc: DESIGN_SPEC
 app: JejakDuit
 tier: standard
-version: 1.3.0
+version: 1.4.2
 status: current
 last_updated: 2026-12-26
 last_change: changes/archive/2026-12-26-v1.3.0-need-want
@@ -111,7 +111,7 @@ Mutasi BCA 4–10 Des: 18 baris.
 | `bill_match` | "Rp5.100.000 keluar dari BCA 7 Jan. Ini tagihan KPR Contoh yang biasanya Rp5.000.000?" | [Ya, sama] [Bukan] |
 | `recurring_due` | "KPR Contoh Rp5.000.000 jatuh tempo hari ini. Sudah dibayar?" | [Sudah, catat] [Lewati] |
 | `pdf_account` | "PDF ini dari rekening mana?" / "Belanja di PDF ini dibayar pakai apa?" | akun / cara bayar |
-| `pdf_import` | "Mutasi BCA 1–30 Nov: 84 baris. Keluar Rp…, masuk Rp…. 40 baru, 41 sudah tercatat, 3 perlu kamu cek. Jumlahnya cocok dengan total di PDF ✓" | [Catat] [Batal] |
+| `pdf_import` | "Mutasi BCA 1–30 Nov: 84 baris. Keluar Rp…, masuk Rp…. 40 baru, 41 sudah tercatat, 3 perlu kamu cek. Jumlahnya cocok dengan total di PDF ✓". Kalau tidak cocok: "Hasil bacaku selisih Rp… dari total di PDF, jadi nggak ada yang aku catat. Kirim file asli dari bank, …" tanpa tombol | [Catat] [Batal] |
 
 Setelah dijawab, kartu yang sama di-edit jadi hasilnya (tanpa tombol): "Oke, dicatat sebagai ganti patungan: + Rp50.000 · BCA · Split refund".
 

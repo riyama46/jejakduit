@@ -75,6 +75,8 @@ const PdfEntry = (() => {
 
     const pl = { head, rows: PD().pack(rows), failed, base, date: msg.date, account: accountOf_(head, msg.caption, ctx) };
     if (JSON.stringify(pl).length > MAX_PAYLOAD) return say(MSG().pdfTooLong(PD().MAX_PAGES));
+    const check = check_(pl);
+    if (check.state === 'off') return say(MSG().pdfMismatch(check.diff, failed));
     if (pl.account === EWALLET_OPTION) return say(MSG().pdfEwallet());
     if (!pl.account) {
       pl.options = (head.doc_kind === 'statement' ? BANKS : ['Cash'].concat(BANKS)).filter((a) => ctx.accounts.indexOf(a) >= 0)
@@ -115,12 +117,14 @@ const PdfEntry = (() => {
   const MODE = { statement: 'mutasi', purchase_list: 'list', transfer_proof: 'list' };
   function docOf_(pl) { return { bank: pl.account, year_visible: true, transactions: PD().lines(pl.head, PD().unpack(pl.rows)) }; }
 
+  /** Only a statement prints totals to check against. */
+  function check_(pl) { return pl.head.doc_kind === 'statement' ? PD().balance(pl.head, PD().unpack(pl.rows)) : { state: 'unknown', diff: 0 }; }
+
   /** Card builder for the preview: counts come from the same plan that [Catat] will carry out. */
   function preview_(pl, chatId, deps) {
     const plan = MUT().plan(docOf_(pl), pl.account, { chat_id: chatId, date: pl.date }, deps, pl.base, MODE[pl.head.doc_kind]);
-    const check = pl.head.doc_kind === 'statement' ? PD().balance(pl.head, PD().unpack(pl.rows)) : { state: 'unknown' };
     const today = D().ymd(deps.now());
-    return (pid) => MSG().pdfPreview(pid, plan.info, { check, failed: pl.failed, today });
+    return (pid) => MSG().pdfPreview(pid, plan.info, { check: check_(pl), failed: pl.failed, today });
   }
 
   /** QuestionCard answers: pdf_account, pdf_import ([Catat] = 0, [Batal] = 1). */
@@ -143,6 +147,8 @@ const PdfEntry = (() => {
       return true;
     }
     if (option !== 0) { show(MSG().pdfCancelled()); return true; }
+    const check = check_(pl); // previews from before v1.4.2 can still be open
+    if (check.state === 'off') { show(MSG().pdfMismatch(check.diff, pl.failed)); return true; }
     show(MSG().pdfWriting());
     try {
       MUT().processDoc(docOf_(pl), pl.account, { chat_id: cb.chat_id, date: pl.date }, deps, Object.assign({ many: true }, pl.base), MODE[pl.head.doc_kind]);
