@@ -1,6 +1,6 @@
 {
   "name": "jejakduit",
-  "version": "1.4.1",
+  "version": "1.4.2",
   "private": true,
   "description": "JejakDuit - bot Telegram pencatat keuangan pribadi (Google Apps Script)",
   "scripts": {

@@ -67,20 +67,19 @@ const PdfDoc = (() => {
   }
 
   /**
-   * Do the rows add up to what the statement prints? Cents are rounded per row, so up to Rp1 per row may differ.
+   * Do the rows add up to what the statement prints? Totals or balances agreeing is enough: the AI sometimes
+   * swaps total in and total out. Cents are rounded per row, so up to Rp1 per row may differ.
    * @return {{state:'ok'|'off'|'unknown', diff:number}}
    */
   function balance(head, rows) {
     const sum = { in: 0, out: 0 };
     (rows || []).forEach((r) => { if (Number.isInteger(r.a)) sum[r.dir === 'in' ? 'in' : 'out'] += r.a; });
     const num = (v) => typeof v === 'number' && isFinite(v);
-    let diff;
-    if (num(head.total_in) && num(head.total_out)) {
-      const a = sum.in - head.total_in; const b = sum.out - head.total_out;
-      diff = Math.max(Math.abs(a), Math.abs(b));
-    } else if (num(head.opening) && num(head.closing)) diff = Math.abs(head.opening + sum.in - sum.out - head.closing);
-    else return { state: 'unknown', diff: 0 };
-    diff = Math.round(diff);
+    const diffs = [];
+    if (num(head.total_in) && num(head.total_out)) diffs.push(Math.max(Math.abs(sum.in - head.total_in), Math.abs(sum.out - head.total_out)));
+    if (num(head.opening) && num(head.closing)) diffs.push(Math.abs(head.opening + sum.in - sum.out - head.closing));
+    if (!diffs.length) return { state: 'unknown', diff: 0 };
+    const diff = Math.round(Math.min(...diffs));
     return { state: diff <= Math.max(1, (rows || []).length) ? 'ok' : 'off', diff };
   }
 

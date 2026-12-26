@@ -34,6 +34,7 @@ describe('PdfDoc', () => {
     expect(PdfDoc.balance(head({ opening: 100000, closing: 80000 }), rows).state).toBe('ok');
     expect(PdfDoc.balance(head({ opening: 100000, closing: 70000 }), rows)).toEqual({ state: 'off', diff: 10000 });
     expect(PdfDoc.balance(head({ total_in: 10000, total_out: 30000.4 }), rows).state).toBe('ok');
+    expect(PdfDoc.balance(head({ total_in: 30000, total_out: 10000, opening: 100000, closing: 80000 }), rows).state).toBe('ok'); // swapped by the AI
     expect(PdfDoc.balance(head(), rows).state).toBe('unknown');
   });
   it('pack and unpack keep the rows', () => {
@@ -149,10 +150,19 @@ describe('PdfEntry', () => {
     expect(h.tx).toHaveLength(0);
     expect(h.lastEdit().text).toBe('Oke, PDF ini nggak aku catat.');
   });
-  it('warns about a wrong total and about pages that failed', () => {
-    const h = setup(head({ total_in: 0, total_out: 30000 }), [{ page: 1, rows: [row(23, 11, 18000)] }]);
+  it('a statement that does not add up is refused, also from an older preview', () => {
+    const off = head({ total_in: 0, total_out: 30000 });
+    const h = setup(off, [{ page: 1, rows: [row(23, 11, 18000)] }]);
     h.pdf();
-    expect(h.last().text).toContain('selisih Rp12.000');
+    expect(h.last().text).toMatch(/^Hasil bacaku selisih Rp12\.000 dari total di PDF, jadi nggak ada yang aku catat\.\nKirim file asli/);
+    expect(h.last().keyboard).toBeUndefined();
+    expect(h.pending).toHaveLength(0);
+    h.deps.store.addPending({ kind: 'pdf_import', payload_json: JSON.stringify({ head: off, rows: PdfDoc.pack([row(23, 11, 18000)]), failed: [], base: { batch_id: 'S1' }, date: DATE, account: 'BCA' }) });
+    h.tap('p|P0001|0');
+    expect(h.lastEdit().text).toMatch(/^Hasil bacaku selisih/);
+    expect(h.tx).toHaveLength(0);
+  });
+  it('names the pages that failed', () => {
     const f = setup(head({ page_count: 2 }), [{ page: 1, rows: [row(23, 11, 18000)] }, { page: 2, error: 'x' }]);
     f.pdf();
     expect(f.last().text).toContain('Halaman 2 gagal dibaca');

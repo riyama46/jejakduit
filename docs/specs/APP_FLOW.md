@@ -2,7 +2,7 @@
 doc: APP_FLOW
 app: JejakDuit
 tier: standard
-version: 1.4.1
+version: 1.4.2
 status: current
 last_updated: 2026-12-26
 last_change: changes/archive/2026-12-26-v1.3.0-need-want
@@ -198,7 +198,7 @@ Dipakai oleh Text/Photo/Email/Mutasi untuk akun bank (BCA, BNI, Jago). Cash tida
 3. `receipt` → alur struk PhotoEntry (total saja; PDF yang sama tidak dicatat dua kali).
 4. Rekening tidak jelas → QuestionCard `pdf_account`. Daftar belanja selalu ditanya dibayar pakai apa, kecuali ada di caption. GoPay/ShopeePay → tidak dicatat (DEC-007).
 5. Tahun diambil dari periode PDF. Tanggal asli di keterangan BCA ("TGL: 14/11") dipakai kalau ada. Baris di luar periode → tidak terbaca.
-6. QuestionCard `pdf_import`: ringkasan + [Catat] [Batal]. Halaman gagal atau selisih dengan total yang tercetak disebut di sini. Tidak ada yang ditulis sebelum [Catat].
+6. QuestionCard `pdf_import`: ringkasan + [Catat] [Batal]. Halaman gagal disebut di sini. Mutasi yang jumlahnya tidak cocok dengan total tercetak ditolak tanpa tombol [Catat] (DEC-030). Tidak ada yang ditulis sebelum [Catat].
 7. [Catat] → Classify + Dedup seperti mutasi. Maksimal 5 pertanyaan langsung dikirim, sisanya di /review.
 
 ### Flow: Tagihan rutin (RecurringBills)

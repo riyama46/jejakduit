@@ -293,6 +293,11 @@ const Messages = (() => {
     for (let i = 0; i < btns.length; i += 3) kb.push(btns.slice(i, i + 3));
     return { text: kind === 'purchase_list' ? 'Belanja di PDF ini dibayar pakai apa?' : 'PDF ini dari rekening mana?', keyboard: kb };
   }
+  /** A statement that does not add up is never recorded. */
+  const pdfMismatch = (diff, failed) => ({
+    text: `Hasil bacaku selisih ${fmt_().rupiah(diff)} dari total di PDF, jadi nggak ada yang aku catat.${failed && failed.length ? ` Halaman ${failed.join(', ')} juga gagal dibaca.` : ''}`
+      + '\nKirim file asli dari bank, bukan hasil Print → Save as PDF. Kalau itu sudah file asli, kirim screenshot mutasinya.',
+  });
   /** Before anything is written. info = Mutasi.plan info; x = {check:{state, diff}, failed:number[], today} */
   function pdfPreview(pendingId, info, x) {
     const F = fmt_();
@@ -303,7 +308,6 @@ const Messages = (() => {
     const lines = [`${docTitle_(info, x.today)}: ${info.total} baris.`, sums ? F.cap(sums) + '.' : '', counts.join(', ') + '.', info.moved ? moved_(info.moved, 'nanti aku betulkan') : ''];
     if (x.failed && x.failed.length) lines.push(`Halaman ${x.failed.join(', ')} gagal dibaca. Kalau mau lengkap, batalkan lalu kirim ulang.`);
     else if (x.check.state === 'ok') lines.push('Jumlahnya cocok dengan total di PDF ✓');
-    else if (x.check.state === 'off') lines.push(`Jumlahnya selisih ${F.rupiah(x.check.diff)} dari total di PDF, jadi mungkin ada baris yang salah kebaca. Cek dulu sebelum dicatat.`);
     return { text: lines.filter(Boolean).join('\n'), keyboard: [[{ text: 'Catat', callback_data: `p|${pendingId}|0` }, { text: 'Batal', callback_data: `p|${pendingId}|1` }]] };
   }
 
@@ -683,7 +687,7 @@ const Messages = (() => {
     monthlyReport, reportBadMonth, billBroken, billHeading, billMatch, billDue, billSkipped, billSame, billList,
     balanceCard, summaryCard, summaryBadMonth, cashUsage, cashMatch, cashNoAccount, cashHeading, cashBigDiff, cashLater,
     cashAdjustmentNote, reviewEmpty, reviewHeader, reviewFlagged, reviewChecked, reviewCashAsk, withHeading,
-    moreInReview, pdfReading, pdfTooBig, pdfTooLong, pdfLocked, pdfSeen, pdfNotTransaction, pdfFailed, pdfEwallet, pdfWriting, pdfStopped, pdfCancelled, pdfAccount, pdfPreview,
+    moreInReview, pdfReading, pdfTooBig, pdfTooLong, pdfLocked, pdfSeen, pdfNotTransaction, pdfFailed, pdfEwallet, pdfWriting, pdfStopped, pdfCancelled, pdfAccount, pdfMismatch, pdfPreview,
     emailHow, emailAuto, emailTooOld, emailFailed, emailDone,
     setupUi,
   };
