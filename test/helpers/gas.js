@@ -84,7 +84,7 @@ function makeGas({ tabs, mails = [], ai = {}, now = '2026-12-22T05:00:00Z' }) {
     GmailApp: { search: () => threads, getUserLabelByName: (n) => n, createLabel: (n) => n },
     ContentService: { createTextOutput: () => 'content' }, HtmlService: { createHtmlOutput: () => 'html' },
     Utilities: {
-      getUuid: () => 'aaaa-bbbb', sleep() {}, base64Encode: () => 'AA==',
+      getUuid: () => 'aaaa-bbbb', sleep() {}, base64Encode: (b) => Buffer.from(Int8Array.from(b)).toString('base64'),
       formatDate: (d, tz, f) => { if (f !== 'HH:mm') throw new Error('fmt'); return new Date(d.getTime() + (d.getUTCFullYear() < 1924 ? LMT : WIB)).toISOString().slice(11, 16); },
     },
     UrlFetchApp: {
@@ -93,7 +93,7 @@ function makeGas({ tabs, mails = [], ai = {}, now = '2026-12-22T05:00:00Z' }) {
         if (url.includes('audio/transcriptions')) return res(200, { text: ai.voice });
         if (url.includes('openai.com/v1/models')) return res(200, {});
         if (url.includes('openai.com/v1/responses')) {
-          const p = JSON.parse(o.payload); const page = Number((p.input[0].content.match(/HALAMAN (\d+)/) || [])[1]);
+          const p = JSON.parse(o.payload); (ai.pdf.sent = ai.pdf.sent || []).push(p.input[1].content[0].file_data); const page = Number((p.input[0].content.match(/HALAMAN (\d+)/) || [])[1]);
           return res(200, { status: 'completed', output: [{ type: 'message', content: [{ type: 'output_text', text: JSON.stringify(page ? { rows: ai.pdf.pages[page - 1] } : ai.pdf.head) }] }] });
         }
         if (url.includes('openai.com')) {
@@ -103,7 +103,7 @@ function makeGas({ tabs, mails = [], ai = {}, now = '2026-12-22T05:00:00Z' }) {
         if (url.endsWith('/exec')) return res(200, 'ok');
         if (url.includes('/file/bot')) {
           const r = res(200, ''); const b = r.getBlob();
-          return ai.pdf ? Object.assign(r, { getBlob: () => Object.assign(b, { getBytes: () => Array.from(Buffer.from('%PDF-1.7')) }) }) : r;
+          return ai.pdf ? Object.assign(r, { getBlob: () => Object.assign(b, { getBytes: () => ai.pdf.bytes || Array.from(Buffer.from('%PDF-1.7')) }) }) : r;
         }
         const method = url.split('/').pop(); const p = JSON.parse(o.payload);
         tg.push(Object.assign({ method }, p));

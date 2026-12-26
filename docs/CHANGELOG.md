@@ -6,6 +6,8 @@ Versioning: MAJOR = direction, positioning, information architecture or breaking
 ### Added
 - Email Jago (v1.4.0): pembayaran kartu debit dan biaya saldo kurang masuk sendiri.
 ### Fixed
+- PDF (v1.4.1): e-statement BCA dibaca langsung dari teksnya, tanpa AI. Semua baris, total dan saldo harus cocok sampai sen, dan file asli dari BCA bisa dikirim tanpa Print → Save as PDF.
+- PDF lain yang lebih dari satu halaman: AI menerima satu halaman per permintaan, jadi baris tidak lagi dobel dan halaman tidak lagi kehabisan waktu.
 - Transfer antar rekening sendiri: email satu bank dan mutasi bank lainnya jadi satu catatan, walau nomor referensinya beda atau tanggalnya selisih sehari.
 - Isi saldo Jago lalu belanja dengan nominal sama tidak lagi dianggap satu transaksi. Transfer yang terlanjur dicatat sebagai pengeluaran ditanya dulu, lalu diubah jadi transfer.
 

@@ -216,12 +216,12 @@ const OpenAI = (() => {
    * PDFs go through the Responses API: it reads the text layer plus a small image of each page, where
    * Chat Completions cannot choose the image size. store:false, so OpenAI keeps no copy of the response.
    */
-  function pdfBody_(blob, prompt, name, schema, model, maxTokens) {
+  function pdfBody_(bytes, prompt, name, schema, model, maxTokens) {
     return {
       model, temperature: 0, store: false, max_output_tokens: maxTokens,
       input: [
         { role: 'system', content: prompt },
-        { role: 'user', content: [{ type: 'input_file', filename: 'dokumen.pdf', file_data: 'data:application/pdf;base64,' + Utilities.base64Encode(blob.getBytes()) }] },
+        { role: 'user', content: [{ type: 'input_file', filename: 'dokumen.pdf', file_data: 'data:application/pdf;base64,' + Utilities.base64Encode(bytes) }] },
       ],
       text: { format: { type: 'json_schema', name, strict: true, schema } },
     };
@@ -258,7 +258,7 @@ const OpenAI = (() => {
       'Periode "NOVEMBER 2026" berarti 2026-11-01 sampai 2026-11-30.',
       caption ? 'Caption dari Pal: ' + JSON.stringify(String(caption).slice(0, 200)) : '', NO_NUMBERS,
     ].filter(Boolean).join('\n');
-    const body = pdfBody_(blob, prompt, 'pdf_head', schema, model_(ctx), 1500);
+    const body = pdfBody_(blob.getBytes(), prompt, 'pdf_head', schema, model_(ctx), 1500);
     return pdfResult_(request_(RESPONSES_URL, { contentType: 'application/json', payload: JSON.stringify(body) }));
   }
 
@@ -266,10 +266,16 @@ const OpenAI = (() => {
   const PDF_BUDGET_MS = 200000; // an Apps Script run ends at 6 minutes, one request at about 60 seconds
   /**
    * The rows of every page, one request per page so that each stays under UrlFetch's time limit.
+   * Each request gets a file with only that page: given the whole file, the model copies every page
+   * whatever the prompt says, which doubles rows and runs out of time (DEC-028).
    * @return {{page:number, rows?:Object[], error?:string}[]}
    */
   function parsePdfPages(blob, head, ctx) {
     const started = Date.now();
+    const bytes = blob.getBytes();
+    const file = PdfFile.open(bytes);
+    const total = file ? file.pages : head.page_count;
+    if (!file && total > 1) { const e = new Error('cannot split the pages'); e.kind = 'pdf_split'; throw e; }
     const schema = object_({
       rows: {
         type: 'array',
@@ -283,17 +289,16 @@ const OpenAI = (() => {
     });
     const list = head.doc_kind === 'purchase_list';
     const prompt = (page) => [
-      `Salin transaksi dari HALAMAN ${page} saja (dari ${head.page_count}) dokumen ini. Halaman lain diabaikan. Tidak ada transaksi di halaman itu = rows kosong.`,
+      `File ini hanya berisi HALAMAN ${page} dari ${total}. Salin semua transaksi di halaman ini. Tidak ada transaksi = rows kosong.`,
       `Periode dokumen: ${head.period_from || '?'} sampai ${head.period_to || '?'}. Hari ini ${ctx.today}.`,
       list ? 'Satu pesanan/belanja = satu row dengan total yang dibayar, bukan per barang. Lewati yang dibatalkan atau dikembalikan. dir = out. who = nama toko, desc = barangnya.'
         : 'Satu baris mutasi = satu row, urut dari atas, jangan digabung dan jangan ada yang dilewati, termasuk biaya admin, bunga dan pajak. DB/debit/keluar = out, CR/kredit/masuk = in. Saldo awal, saldo akhir dan total bukan transaksi. Yang dipakai kolom mutasi, bukan kolom saldo.',
       'Keterangan yang bersambung ke baris berikutnya digabung. Salin apa adanya, termasuk "TGL: 14/11" kalau ada.',
       'Nominal dibulatkan ke integer rupiah (15,000.00 = 15000; 15.000,00 = 15000).', NO_NUMBERS,
     ].join('\n');
-    const file = pdfBody_(blob, '', 'pdf_rows', schema, model_(ctx), 12000);
     const request = (page) => ({
       url: RESPONSES_URL, method: 'post', muteHttpExceptions: true, contentType: 'application/json', headers: { Authorization: 'Bearer ' + Props.get('OPENAI_API_KEY') },
-      payload: JSON.stringify(Object.assign({}, file, { input: [{ role: 'system', content: prompt(page) }, file.input[1]] })),
+      payload: JSON.stringify(pdfBody_(total > 1 ? file.onePage(page) : bytes, prompt(page), 'pdf_rows', schema, model_(ctx), 12000)),
     });
     const read = (page, res) => {
       try {
@@ -306,11 +311,11 @@ const OpenAI = (() => {
       if (Date.now() - started > PDF_BUDGET_MS) return pages.map((page) => ({ page, error: 'out of time' }));
       try { return UrlFetchApp.fetchAll(pages.map(request)).map((res, i) => read(pages[i], res)); } catch (e) { return pages.map((page) => ({ page, error: 'fetch failed' })); }
     };
-    const all = Array.from({ length: Math.max(1, head.page_count) }, (_, i) => i + 1);
+    const all = Array.from({ length: Math.max(1, total) }, (_, i) => i + 1);
     let out = [];
     for (let i = 0; i < all.length; i += PAGES_AT_ONCE) out = out.concat(batch(all.slice(i, i + PAGES_AT_ONCE)));
     return out.map((p) => { // second try, one by one
-      if (!p.error) return p;
+      if (!p.error || Date.now() - started > PDF_BUDGET_MS) return p; // keeps the real error for the log
       Utilities.sleep(1000);
       return batch([p.page])[0];
     });

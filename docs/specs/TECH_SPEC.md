@@ -2,7 +2,7 @@
 doc: TECH_SPEC
 app: JejakDuit
 tier: standard
-version: 1.3.0
+version: 1.4.1
 status: current
 last_updated: 2026-12-26
 last_change: changes/archive/2026-12-26-v1.3.0-need-want
@@ -72,7 +72,7 @@ jejakduit/
     Core/                modul MURNI (tanpa API Google), di-test di Node:
                          Amount.js, DateWib.js, FastPath.js, Merchant.js, Categorize.js,
                          Dedup.js, EmailParse.js, Classify.js, Ask.js, Nature.js,
-                         PdfDoc.js, Recurring.js, Report.js
+                         PdfDoc.js, PdfFile.js, BcaStatement.js, Recurring.js, Report.js
     SetupDialog.js       menu JejakDuit di Sheet: Setup bot, Cek koneksi
     Infra/               Sheets.js (repo per tab, akses by header name), Telegram.js,
                          OpenAI.js, Gmail.js, Props.js, Log.js (ErrorLog), Lock.js
@@ -176,7 +176,7 @@ Pakai key lama (`timezone`, `llm_provider`, `llm_model`, `last_nudge_date`) + ke
 - Prompt konteks: tanggal hari ini WIB, akun valid, kategori aktif (id + name + alias ringkas), 50 Rules teratas, default account, aturan tahun. Instruksi: jangan menebak tahun kalau tidak terlihat; `amount` integer rupiah.
 - Retry 429/5xx: 2x backoff (1s, 3s), timeout UrlFetch default. Tiap panggilan menaikkan `llm_calls_<YYYY-MM>`; lewat `llm_monthly_cap` → hanya fast path + pesan kuota.
 - Schema teks punya `items`, `edits`, `queries`, dan balasan; `nature` ada di ketiganya. `Ask.ground` mencocokkan pertanyaan dan koreksi dengan kata-kata Pal (DEC-022).
-- PDF: `parsePdfHead` untuk gambaran dokumen, lalu `parsePdfPages` satu panggilan per halaman lewat Responses API, 5 sekaligus, `store: false` (DEC-013).
+- PDF: e-statement BCA dibaca tanpa AI (`PdfFile` + `BcaStatement`, DEC-029). PDF lain: `parsePdfHead` untuk gambaran dokumen, lalu `parsePdfPages` satu panggilan per halaman lewat Responses API, 5 sekaligus, `store: false` (DEC-013). Tiap panggilan hanya menerima file berisi halaman itu (DEC-028).
 
 ### Gmail (EmailIngest, tanpa AI)
 - Query: `from:(bca@bca.co.id OR wondr@bni.co.id) newer_than:7d`. Email yang sudah diproses ditandai per message id di Script Property `EMAIL_SEEN_2` (B-004). `/email` memakai `Gmail.fetchSince`. Label (hanya jejak) dibuat di `setup()`: `jejakduit/processed`, `jejakduit/unparsed`.

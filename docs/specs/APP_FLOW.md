@@ -2,7 +2,7 @@
 doc: APP_FLOW
 app: JejakDuit
 tier: standard
-version: 1.3.1
+version: 1.4.1
 status: current
 last_updated: 2026-12-26
 last_change: changes/archive/2026-12-26-v1.3.0-need-want
@@ -193,7 +193,7 @@ Dipakai oleh Text/Photo/Email/Mutasi untuk akun bank (BCA, BNI, Jago). Cash tida
 
 ### Flow: Impor PDF (PdfEntry)
 **Trigger:** dokumen PDF di chat.
-1. > 8 MB, berpassword, atau > 15 halaman → ditolak dengan alasannya. PDF berpassword ditolak tanpa memanggil AI, dengan petunjuk membuat salinan tanpa kunci.
+1. > 8 MB, berpassword, atau > 15 halaman → ditolak dengan alasannya. PDF berpassword ditolak tanpa memanggil AI, dengan petunjuk membuat salinan tanpa kunci. E-statement BCA yang terbuka tanpa password tetap diterima, dan langsung ke langkah 5 tanpa AI (DEC-029).
 2. "Lagi aku baca PDF-nya", lalu AI menentukan jenis: `statement`, `purchase_list`, `receipt`, `transfer_proof`, `other`.
 3. `receipt` → alur struk PhotoEntry (total saja; PDF yang sama tidak dicatat dua kali).
 4. Rekening tidak jelas → QuestionCard `pdf_account`. Daftar belanja selalu ditanya dibayar pakai apa, kecuali ada di caption. GoPay/ShopeePay → tidak dicatat (DEC-007).

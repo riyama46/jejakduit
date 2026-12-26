@@ -1,6 +1,7 @@
 /**
  * Flow PdfEntry (v1.2.0): bank statement, list of purchases, invoice or transfer proof as a PDF.
- * One AI call reads the document as a whole, then one per page reads its rows. Nothing is written
+ * A BCA e-statement is read from its text, without AI (BcaStatement). For anything else one AI call
+ * reads the document as a whole, then one per page reads its rows. Nothing is written
  * until Pal taps [Catat] on the preview; writing goes through Mutasi.processDoc (Classify + Dedup).
  */
 const PdfEntry = (() => {
@@ -9,6 +10,8 @@ const PdfEntry = (() => {
   const MUT = () => (typeof Mutasi !== 'undefined' ? Mutasi : require('./Mutasi.js').Mutasi);
   const PE = () => (typeof PhotoEntry !== 'undefined' ? PhotoEntry : require('./PhotoEntry.js').PhotoEntry);
   const PD = () => (typeof PdfDoc !== 'undefined' ? PdfDoc : require('../Core/PdfDoc.js').PdfDoc);
+  const PF = () => (typeof PdfFile !== 'undefined' ? PdfFile : require('../Core/PdfFile.js').PdfFile);
+  const BCA = () => (typeof BcaStatement !== 'undefined' ? BcaStatement : require('../Core/BcaStatement.js').BcaStatement);
   const CLS = () => (typeof Classify !== 'undefined' ? Classify : require('../Core/Classify.js').Classify);
   const DD = () => (typeof Dedup !== 'undefined' ? Dedup : require('../Core/Dedup.js').Dedup);
   const D = () => (typeof DateWib !== 'undefined' ? DateWib : require('../Core/DateWib.js').DateWib);
@@ -32,14 +35,21 @@ const PdfEntry = (() => {
       const blob = deps.tg.download(f.file_id);
       const bytes = blob.getBytes();
       if (!PD().isPdf(bytes)) return say(MSG().unsupported());
-      if (PD().isLocked(bytes)) return say(MSG().pdfLocked());
-      deps.tg.send(msg.chat_id, MSG().pdfReading());
-      deps.tg.typing(msg.chat_id);
-      head = deps.ai.parsePdfHead(blob, msg.caption || '', aiCtx);
-      deps.store.bumpCounter(monthKey);
+      const file = PF().open(bytes);
+      const bca = readBca_(file);
+      if (!bca && PD().isLocked(bytes)) return say(MSG().pdfLocked());
+      if (bca) {
+        head = bca.head; pages = [{ page: 1, rows: bca.rows }];
+      } else {
+        deps.tg.send(msg.chat_id, MSG().pdfReading());
+        deps.tg.typing(msg.chat_id);
+        head = deps.ai.parsePdfHead(blob, msg.caption || '', aiCtx);
+        deps.store.bumpCounter(monthKey);
+        if (head && file) head.page_count = file.pages; // counted, not estimated
+      }
       if (!head || head.doc_kind === 'other') return say(MSG().pdfNotTransaction());
       if (head.currency && String(head.currency).toUpperCase() !== 'IDR') return say(MSG().notRupiah());
-      if (head.doc_kind !== 'receipt') {
+      if (!bca && head.doc_kind !== 'receipt') {
         if (head.page_count > PD().MAX_PAGES) return say(MSG().pdfTooLong(PD().MAX_PAGES));
         pages = deps.ai.parsePdfPages(blob, head, aiCtx);
         deps.store.bumpCounter(monthKey, pages.length);
@@ -74,6 +84,12 @@ const PdfEntry = (() => {
     }
     LG().ask('pdf_import', pl, msg.chat_id, deps, preview_(pl, msg.chat_id, deps));
     return { status: 'done' };
+  }
+
+  /** Text of an unusual PDF can fail to decode: then the AI reads it. */
+  function readBca_(file) {
+    if (!file) return null;
+    try { return BCA().parse(Array.from({ length: file.pages }, (_, i) => file.text(i + 1))); } catch (e) { return null; }
   }
 
   function accountOf_(head, caption, ctx) {

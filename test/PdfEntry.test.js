@@ -3,6 +3,7 @@ const { PdfDoc } = require('../src/Core/PdfDoc.js');
 const { Dedup } = require('../src/Core/Dedup.js');
 const { Router } = require('../src/Router.js');
 const { makeDeps } = require('./helpers/fakes.js');
+const { makePdf, bcaPages } = require('./helpers/pdf.js');
 
 const DATE = 1797940800; // 2026-12-22 WIB
 const bytes = (s) => Array.from(Buffer.from(s));
@@ -85,7 +86,7 @@ function setup(h0, pages, opts = {}) {
   let uid = 5000;
   h.ai = [];
   Object.assign(h.deps.store, { inboxSeen: () => false, inboxStart: () => {} });
-  h.deps.tg.download = () => ({ getBytes: () => bytes(opts.file || '%PDF-1.7') });
+  h.deps.tg.download = () => ({ getBytes: () => opts.bytes || bytes(opts.file || '%PDF-1.7') });
   h.deps.ai.parsePdfHead = (b, caption) => { h.ai.push('head'); return h0; };
   h.deps.ai.parsePdfPages = () => { h.ai.push('pages'); return pages; };
   h.pdf = (caption = '', extra = {}) => Router.route({ update_id: ++uid, message: { message_id: 4, date: DATE, chat: { id: 42 }, caption, document: Object.assign({ file_id: 'D1', file_unique_id: 'DU1', mime_type: 'application/pdf', file_size: 1000 }, extra) } }, h.deps);
@@ -125,6 +126,22 @@ describe('PdfEntry', () => {
     expect(h.tx[1]).toMatchObject({ txn_date: '2026-11-13', verified: true });
     h.pdf();
     expect(h.last().text).toContain('0 baru, 4 sudah tercatat.');
+  });
+  it('BCA e-statement is read without the AI, even though the file is encrypted', () => {
+    const h = setup(head(), [], { bytes: makePdf(bcaPages(), { encrypt: true }), state: { owner_name_patterns: '["BUDI CONTOH PRATAMA"]' } });
+    h.pdf();
+    expect(h.ai).toEqual([]);
+    expect(h.last().text).toContain('Mutasi BCA 1–17 Nov: 5 baris.');
+    expect(h.last().text).toContain('Jumlahnya cocok dengan total di PDF ✓');
+    h.tap('p|P0001|0');
+    expect(h.tx.map((t) => [t.txn_date, t.type, t.amount, t.category_id])).toEqual(expect.arrayContaining([
+      ['2026-11-01', 'transfer', 300000, ''], ['2026-11-14', 'expense', 18000, 'food'], ['2026-11-01', 'expense', 2500, 'bank-fee'], ['2026-11-16', 'expense', 50001, 'e-wallet-top-up']]));
+  });
+  it('an encrypted file that is not a BCA e-statement is still refused', () => {
+    const h = setup(head(), [], { bytes: makePdf([[{ x: 1, y: 1, s: 'x' }]], { encrypt: true }) });
+    h.pdf();
+    expect(h.last().text).toMatch(/^PDF ini dikunci password/);
+    expect(h.ai).toEqual([]);
   });
   it('[Batal] writes nothing', () => {
     const h = setup(head(), [{ page: 1, rows: [row(23, 11, 18000)] }]);
