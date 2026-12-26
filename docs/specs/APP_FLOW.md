@@ -2,9 +2,10 @@
 doc: APP_FLOW
 app: JejakDuit
 tier: standard
-version: 1.0.0
+version: 1.3.0
 status: current
-last_updated: 2026-12-11
+last_updated: 2026-12-26
+last_change: changes/archive/2026-12-26-v1.3.0-need-want
 ---
 
 # App Flow Document — JejakDuit
@@ -22,13 +23,13 @@ JejakDuit nggak punya layar visual. "Screen" di sini = **surface** tempat Pal ke
 | **QuestionCard** | Pertanyaan bot yang butuh jawaban (Pending) | 1 kalimat + 2–4 tombol jawaban | dari flow dedup, e-wallet, patungan, nominal aneh, self-transfer |
 | **EmailBatchCard** | Laporan transaksi dari email yang baru masuk (silent notification) | daftar baris + tombol per baris | job `pollBankEmails` |
 | **WeeklyRecap** | Rekap Minggu malam + permintaan mutasi + cek cash | total minggu ini, top kategori, item pending, 2 pertanyaan | job `weeklyRecap` |
-| **CommandReply** | Jawaban /balance, /summary, /last, /review, /help, /start | teks rapi + tombol bila relevan | perintah |
+| **CommandReply** | Jawaban /balance, /summary, /last, /report, /bills, /review, /help, /start | teks rapi + tombol bila relevan | perintah |
 | **AlertMessage** | Peringatan sistem (email BCA berhenti, error berulang, kuota LLM) | 1–2 kalimat + langkah perbaikan | job `healthCheck` |
 | **Ledger Sheet** | Sumber kebenaran data | tab Transactions, Accounts, Categories, Rules, Pending, Inbox, State, Recurring, ErrorLog | Pal buka di Google Sheets |
 
 ## 2. Navigation map
 
-- **Primary navigation:** perintah Telegram (menu bot): /balance, /summary, /last, /review, /cash, /undo, /help. Semua lain lewat chat bebas.
+- **Primary navigation:** perintah Telegram (menu bot): /balance, /summary, /last, /report, /bills, /review, /cash, /undo, /help. Semua lain lewat chat bebas.
 - **Transitions:**
   - ChatEntry → ConfirmCard (auto, setelah parse sukses)
   - ChatEntry → QuestionCard (auto, kalau ada yang ragu)
@@ -97,6 +98,7 @@ JejakDuit nggak punya layar visual. "Screen" di sini = **surface** tempat Pal ke
    - Debit lain → `expense`, kategori lewat Rules/alias.
 4. ConfirmCard ringkas: "Mutasi BCA 4–10 Des: 18 baris → 14 sudah tercatat (verified), 3 baru, 1 perlu dicek."
 **Error paths:** baris terpotong / nominal tidak terbaca → masuk Pending "baris nggak kebaca" dengan potongan teksnya; tidak ditulis ke Transactions.
+**Setelah selesai:** `State.last_verified_<akun>` hanya maju, tidak pernah mundur saat bulan lama disusulkan.
 
 ### Flow: Dedup (Dedup)
 Dipakai oleh Text/Photo/Email/Mutasi untuk akun bank (BCA, BNI, Jago). Cash tidak di-dedup otomatis (kecuali hash foto sama persis).
@@ -108,10 +110,13 @@ Dipakai oleh Text/Photo/Email/Mutasi untuk akun bank (BCA, BNI, Jago). Cash tida
    - 1 kandidat → **merge**: baris lama dipertahankan (kategori/note buatan Pal menang), isi kolom yang kosong (`ref_no`, `merchant`, `txn_time`, `email_msg_id`), `verified=TRUE`, `verified_by=<sumber>`. Tidak ada baris baru.
    - ≥2 kandidat atau kandidat beda arah/akun meragukan → **jangan tulis**; buat Pending `kind=possible_duplicate` + QuestionCard "Ada 2 transaksi Rp18.000 di BCA tanggal 11 Des. Ini yang mana?" [Baris A] [Baris B] [Transaksi baru].
 4. Foto yang sama dikirim dua kali (hash `file_unique_id` sama) → "Foto ini sudah pernah aku catat" + tidak ada baris baru.
+5. **Dokumen berisi banyak baris (mutasi, PDF):** satu catatan hanya boleh cocok dengan satu baris dokumen. Baris bernominal dan hari yang sama dipasangkan satu-satu; dua baris mutasi beda hari bukan transaksi yang sama.
+6. **Baris `recurring` yang belum verified** dicocokkan sampai ±5 hari. Nominal sama dan kategori cocok → digabung dan `txn_date` ikut tanggal bank. Nominal sama tapi kategori lain, atau nominal mirip → QuestionCard `bill_match`.
+7. Kartu hasil penggabungan punya tombol [Bukan, catat baru] untuk pembelian kedua dengan nominal sama di hari yang sama.
 
 ### Flow: Email bank (EmailIngest)
 **Trigger:** job `pollBankEmails` tiap 15 menit. Tidak pakai AI.
-1. Gmail search: `from:(bca@bca.co.id OR wondr@bni.co.id) -label:jejakduit/processed newer_than:7d`.
+1. Gmail search: `from:(bca@bca.co.id OR wondr@bni.co.id) newer_than:7d`, lewati pesan yang sudah diproses (per message id).
 2. Tiap pesan: parse tabel key-value (TECH_SPEC §5). `Status` ≠ Successful → label processed, skip.
 3. Bentuk kandidat: akun BCA/BNI, tanggal+jam WIB, nominal, `ref_no`, merchant/penerima, jenis.
    - BCA QRIS Payment → `expense`, merchant = "Payment to".
@@ -154,8 +159,8 @@ Dipakai oleh Text/Photo/Email/Mutasi untuk akun bank (BCA, BNI, Jago). Cash tida
 
 ### Flow: Koreksi kategori & belajar (CategoryLearn)
 1. Pal tap [Kategori] → CategoryPicker (grup dulu, lalu kategori).
-2. Update `category_id` (+ `default_nature` kalau nature kosong). Edit ConfirmCard.
-3. Kalau baris punya merchant → upsert Rules: `pattern` = merchant ternormalisasi (TECH_SPEC §4), `category_id` baru. Konfirmasi: "Oke, MCDONALD'S DT12345 → Food. Lain kali otomatis."
+2. Update `category_id`. Kategori, jenis atau keterangan yang diganti membuat label need/want otomatis dihitung ulang; label yang berbeda dari hasil otomatis dianggap pilihan Pal dan dipertahankan. Edit ConfirmCard.
+3. Upsert Rules: `pattern` = merchant ternormalisasi (TECH_SPEC §4), atau keterangan kalau entri ketikan/suara tidak punya merchant, `category_id` baru. Konfirmasi: "Oke, MCDONALD'S DT12345 → Food. Lain kali otomatis."
 4. Rules dipakai di semua sumber berikutnya, sebelum alias.
 
 ### Flow: Undo
@@ -165,13 +170,49 @@ Dipakai oleh Text/Photo/Email/Mutasi untuk akun bank (BCA, BNI, Jago). Cash tida
 
 ### Flow: Commands
 - **/start, /help** → pesan bantuan (DESIGN_SPEC §2).
-- **/last [n]** → n baris terakhir (default 5) + tombol Undo per baris.
+- **/last [n]** → n baris terakhir (default 5) + tombol [Ubah #n] per baris (Kategori / Akun / Undo). Kartu dengan lebih dari 3 item dan mutasi juga memakai [Ubah #n].
 - **/balance** → saldo semua akun dari tab Accounts, liquid dan non-liquid dipisah.
 - **/summary [YYYY-MM]** → pengeluaran bulan berjalan per kategori (top 8), total income, total expense; argumen opsional bulan lain.
-- **/cash <angka>** → flow CashCheck.
+- **/cash <angka>** → flow CashCheck. Tanpa angka → bot menanyakan uang di dompet (Pending `cash_check`).
+- **/report [bulan]** → laporan bulan lalu, atau bulan yang disebut. Bulan berjalan dibandingkan dengan tanggal yang sama bulan sebelumnya.
+- **/bills** → daftar tagihan rutin dan jatuh tempo berikutnya.
+- **/email [tanggal]** → email BCA/BNI dari tanggal itu sampai 7 hari lalu, maksimal 60 per perintah dan 120 hari ke belakang.
+- **Kata biasa** sebagai seluruh isi pesan = perintahnya: saldo, undo/batal, rekap, bantuan, cek cash, "laporan", "laporan bulan lalu", "laporan bulan ini", "tagihan", "tagihan rutin".
 - **/review** → Pending terbuka + baris `flag` tidak kosong + email `unparsed`; tiap item tampil sebagai QuestionCard.
 - **/undo** → flow Undo.
 - Perintah tidak dikenal → "Perintah itu nggak ada. Coba /help."
+
+### Flow: Ngobrol bebas (Assistant)
+1. Pesan yang bukan perintah dan tidak lolos fast path → satu panggilan AI yang mengembalikan item baru, koreksi, pertanyaan, dan balasan. Prompt membawa 8 transaksi terakhir supaya "yang tadi" bisa dikenali; saldo tidak pernah dikirim.
+2. **Koreksi dan hapus:** "yang tadi harusnya 25rb", "yang tadi want aja", "hapus yang parkir", atau balas kartu dengan angka → bot menampilkan sebelum/sesudah + [Balikin seperti semula]. Pemasukan dan transfer tidak punya label need/want, bot bilang begitu.
+3. **Tanya:** "minggu ini habis berapa buat makan?", lanjut "kalau bulan lalu?" (konteks 30 menit), "bulan ini want habis berapa?". Semua angka dihitung dari Sheet; balasan AI yang berisi angka dibuang. Pengeluaran tanpa label di periode itu disebut terpisah, tidak ikut dijumlahkan.
+4. Label atau kategori yang tidak disebut Pal dan tidak dibawa oleh pertanyaan lanjutan dibuang. Pertanyaan yang sudah lengkap tidak mewarisi kategori dari pertanyaan sebelumnya.
+5. Kata tanggal berlaku untuk item itu dan item sesudahnya; di akhir pesan berlaku untuk semua. Kata tanggal yang tidak terbaca ditanya, tidak dianggap hari ini.
+6. Ketikan yang dibayar GoPay/ShopeePay/OVO/DANA ditanya dulu, seperti struk (flow EwalletReceipt).
+
+### Flow: Impor PDF (PdfEntry)
+**Trigger:** dokumen PDF di chat.
+1. > 8 MB, berpassword, atau > 15 halaman → ditolak dengan alasannya. PDF berpassword ditolak tanpa memanggil AI, dengan petunjuk membuat salinan tanpa kunci.
+2. "Lagi aku baca PDF-nya", lalu AI menentukan jenis: `statement`, `purchase_list`, `receipt`, `transfer_proof`, `other`.
+3. `receipt` → alur struk PhotoEntry (total saja; PDF yang sama tidak dicatat dua kali).
+4. Rekening tidak jelas → QuestionCard `pdf_account`. Daftar belanja selalu ditanya dibayar pakai apa, kecuali ada di caption. GoPay/ShopeePay → tidak dicatat (DEC-007).
+5. Tahun diambil dari periode PDF. Tanggal asli di keterangan BCA ("TGL: 14/11") dipakai kalau ada. Baris di luar periode → tidak terbaca.
+6. QuestionCard `pdf_import`: ringkasan + [Catat] [Batal]. Halaman gagal atau selisih dengan total yang tercetak disebut di sini. Tidak ada yang ditulis sebelum [Catat].
+7. [Catat] → Classify + Dedup seperti mutasi. Maksimal 5 pertanyaan langsung dikirim, sisanya di /review.
+
+### Flow: Tagihan rutin (RecurringBills)
+**Trigger:** harian 07:00 WIB.
+1. Tiap baris Recurring yang `active`: hitung jatuh tempo setelah `last_run` sampai hari ini (`start_date`, `end_date`, `cycle` × `interval`, `day`; tanggal 31 jatuh di hari terakhir bulan pendek).
+2. Sudah ada baris dengan `recurring_id` itu di sekitar jatuh tempo (termasuk yang di-Undo) → tidak ditulis lagi.
+3. Transaksi yang sama sudah ada (akun, arah, nominal, dan kategori sama, ±5 hari) → baris itu ditandai `recurring_id`, tidak ada baris baru, tidak ada pesan.
+4. Ada transaksi yang mirip (nominal mirip, atau nominal sama tanpa kategori) → QuestionCard `bill_match`. [Ya, sama] → satu baris dengan nominal bank, `Recurring.amount` ikut diperbarui. [Bukan] → jadi baris sendiri.
+5. `mode=auto` → tulis baris `source=recurring`, kirim ConfirmCard. `mode` lain atau telat > 7 hari → QuestionCard `recurring_due`. [Sudah, catat] → langkah 2–5 dijalankan lagi lalu tulis. [Lewati] → tidak dicatat. Maksimal 3 jatuh tempo terakhir per tagihan.
+6. Simpan `last_run`. `last_run` kosong → jatuh tempo lebih dari 7 hari lalu diabaikan.
+7. Tagihan tanpa `nature` mengikuti kategorinya.
+- Baris tidak lengkap (nominal, akun, cycle) → satu AlertMessage per masalah dan tanda di /bills.
+
+### Flow: Laporan bulanan (MonthlyReport)
+**Trigger:** tanggal 1, 08:00 WIB, untuk bulan sebelumnya. Bulan tanpa transaksi → tidak kirim. Angkanya sama dengan /summary.
 
 ### Flow: Rekap mingguan (WeeklyRecap)
 **Trigger:** Minggu 20:00 WIB.

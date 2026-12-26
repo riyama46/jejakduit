@@ -4,7 +4,7 @@ app: JejakDuit
 tier: standard
 bump: minor
 base_version: 1.0.1
-status: in-progress
+status: done
 date: 2026-12-22
 ---
 # Change v1.1.0 — Tagihan rutin dan laporan bulanan

@@ -2,9 +2,10 @@
 doc: PRD
 app: JejakDuit
 tier: standard
-version: 1.0.0
+version: 1.3.0
 status: current
-last_updated: 2026-12-11
+last_updated: 2026-12-26
+last_change: changes/archive/2026-12-26-v1.3.0-need-want
 ---
 
 # PRD — JejakDuit
@@ -46,13 +47,15 @@ last_updated: 2026-12-11
   7. Transfer masuk dari orang lain → tanya "ini ganti patungan?" → `income-split-refund`.
 - **Tombol inline** di setiap konfirmasi: ganti kategori, ganti akun, undo.
 - **Perintah:** /start, /help, /undo, /last, /balance, /summary, /cash, /review.
+- **Tagihan rutin dan laporan bulanan:** baris di tab Recurring (contoh KPR) tercatat sendiri di tanggal jatuh tempo; laporan bulan lalu dikirim tiap tanggal 1. Perintah /bills dan /report.
+- **Impor PDF** (mutasi/e-statement, daftar belanja, invoice, bukti transfer) dan **email bank lama** lewat `/email [tanggal]`.
+- **Label need/want otomatis** untuk catatan baru, bisa diubah dan ditanya lewat chat.
+- **Ngobrol bebas:** koreksi, hapus, dan tanya dengan kalimat biasa. Angka jawaban selalu dihitung dari Sheet.
 - **Error log** (tab baru) + retry otomatis untuk Telegram dan OpenAI.
 
 **Later phases (urut kasar):**
-1. **Phase 2:** transaksi rutin (Recurring tab, contoh KPR) dijalankan dari Apps Script; laporan bulanan; parse BCA e-Statement bulanan (saat ini Pal baru menerima e-Statement untuk rekening RDN, perlu daftar juga untuk Tahapan).
+1. **Phase 2:** parse BCA e-Statement bulanan (saat ini Pal baru menerima e-Statement untuk rekening RDN, perlu daftar juga untuk Tahapan).
 2. **Phase 3:** budget per kategori + peringatan; grafik ringkas di Sheet.
-
-Catatan: sampai Phase 2 jalan, cicilan rutin (KPR) tetap ketangkap lewat screenshot mutasi BCA mingguan dan dikategorikan lewat Rules.
 
 ## User stories
 
@@ -79,7 +82,7 @@ Pakai Sheet yang sudah ada, "AI Expense Logger - Ledger". Skema lama dipertahank
 - **Categories** (existing): id, group, name, type, default_nature, aliases, active. Tambah alias brand kopi dan satu kategori baru untuk tarik saldo e-wallet ke bank.
 - **Inbox** (existing): log setiap update Telegram (dedup per update_id).
 - **State** (existing): key-value settings (timezone, llm_model, dst.).
-- **Recurring** (existing, dipakai Phase 2).
+- **Recurring** (existing): daftar tagihan rutin.
 - **Rules** (baru): aturan merchant → kategori yang dipelajari dari koreksi.
 - **Pending** (baru): pertanyaan bot yang belum dijawab (kandidat dobel, struk e-wallet, dll.).
 - **ErrorLog** (baru): error dan retry.

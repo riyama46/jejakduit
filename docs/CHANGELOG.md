@@ -3,7 +3,9 @@
 Versioning: MAJOR = direction, positioning, information architecture or breaking change; MINOR = new feature/section/page; PATCH = fix, copy, small styling.
 
 ## [Unreleased]
-Semua di bawah ini sudah ada di main dan terpasang di Sheet Dev sejak 22 Des 2026 (web app versi 4). Belum dirilis: Sheet produksi menunggu Pal selesai mencoba.
+
+## [1.3.0] - 2026-12-26
+Rilis pertama. Isinya v1.0 sampai v1.3.0.
 ### Added
 - Label need/want (v1.3.0) terisi sendiri untuk catatan baru dan terlihat di kartu. Ubah dengan "yang tadi want aja", tanya dengan "bulan ini want habis berapa?".
 - PDF (v1.2.0): mutasi/e-statement, daftar belanja, invoice, dan bukti transfer. Bot menampilkan ringkasan dan mencocokkan totalnya dulu; baru dicatat setelah [Catat].

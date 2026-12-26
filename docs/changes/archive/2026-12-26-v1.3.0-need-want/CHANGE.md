@@ -4,7 +4,7 @@ app: JejakDuit
 tier: standard
 bump: minor
 base_version: 1.0.1
-status: in-progress
+status: done
 date: 2026-12-22
 ---
 # Change v1.3.0 — Label need dan want otomatis
